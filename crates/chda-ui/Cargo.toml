@@ -31,6 +31,7 @@ log = "0.4"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
 objc2.workspace = true
+raw-window-handle = "0.6"
 objc2-app-kit = { workspace = true, features = [
     "block2",
     "NSApplication",
@@ -45,6 +46,7 @@ objc2-app-kit = { workspace = true, features = [
     "NSPanel",
     "NSResponder",
     "NSSavePanel",
+    "NSView",
     "NSWindow",
     "NSWorkspace",
     "objc2-core-foundation",

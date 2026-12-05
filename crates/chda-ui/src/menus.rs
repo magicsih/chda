@@ -92,7 +92,7 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Select Dark Theme...", SelectDarkTheme),
         ]),
         Menu::new("Agents").items([
-            MenuItem::action("Go to Waiting Agent", GoToWaitingAgent),
+            MenuItem::action("Needs Attention", ShowAttention),
             MenuItem::separator(),
             MenuItem::action("Run Claude Code Here", RunClaude),
             MenuItem::action("Run Codex Here", RunCodex),

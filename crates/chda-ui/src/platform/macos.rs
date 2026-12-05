@@ -11,7 +11,7 @@ use objc2::{AllocAnyThread, ClassType, MainThreadMarker, MainThreadOnly, define_
 use objc2_app_kit::{
     NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSCompositingOperation,
     NSDeviceRGBColorSpace, NSGraphicsContext, NSModalResponse, NSModalResponseAbort,
-    NSModalResponseOK, NSOpenPanel, NSWorkspace,
+    NSModalResponseOK, NSOpenPanel, NSView, NSWorkspace,
 };
 use objc2_foundation::{
     NSBundle, NSDictionary, NSError, NSLocale, NSPoint, NSRect, NSSize, NSString,
@@ -169,6 +169,27 @@ pub fn restore_windows() {
     };
     for window in NSApplication::sharedApplication(mtm).windows() {
         if window.isMiniaturized() {
+            window.deminiaturize(None);
+        }
+    }
+}
+
+pub(super) fn restore_window(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Some(_main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    if let RawWindowHandle::AppKit(handle) = handle.as_raw() {
+        // SAFETY: AppKitWindowHandle references a live NSView for the
+        // lifetime of the borrowed handle, and we are on the main thread.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        if let Some(window) = view.window()
+            && window.isMiniaturized()
+        {
             window.deminiaturize(None);
         }
     }

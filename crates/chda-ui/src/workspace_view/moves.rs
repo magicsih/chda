@@ -202,6 +202,7 @@ impl WorkspaceView {
         // The view's session thread has ended; dropping it leaves the
         // process to the adopting window.
         self.panes.remove(&pane);
+        self.refresh_attention_rows(cx);
         let size = detached.size;
         {
             let mut registry = self.env.windows.borrow_mut();

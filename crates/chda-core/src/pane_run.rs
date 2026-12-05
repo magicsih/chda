@@ -14,6 +14,9 @@ pub enum PaneRun {
         code: Option<u32>,
         signal: Option<String>,
         error: Option<String>,
+        /// Local observation time. Zero after restoring a saved stopped run.
+        #[serde(skip)]
+        observed_at: u64,
     },
 }
 
@@ -32,6 +35,7 @@ impl PaneRun {
             code: None,
             signal: None,
             error: Some(error),
+            observed_at: crate::workspace::now_millis(),
         }
     }
     pub fn label(&self) -> String {
@@ -42,6 +46,7 @@ impl PaneRun {
                 code,
                 signal,
                 error,
+                ..
             } => error.clone().unwrap_or_else(|| {
                 if let Some(signal) = signal {
                     format!("Exited — signal {signal}")

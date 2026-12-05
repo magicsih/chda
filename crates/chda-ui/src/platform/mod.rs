@@ -394,6 +394,13 @@ pub fn restore_windows() {
     macos::restore_windows();
 }
 
+/// Bring a specific window forward, restoring it on macOS if necessary.
+pub(crate) fn activate_window(window: &mut gpui::Window) {
+    #[cfg(target_os = "macos")]
+    macos::restore_window(window);
+    window.activate_window();
+}
+
 /// Show `count` on the Dock icon; zero clears it.
 pub fn set_badge(count: usize) {
     #[cfg(target_os = "macos")]

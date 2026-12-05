@@ -135,7 +135,7 @@ fn hook_events_drive_status_badge_jump_and_notification_click(cx: &mut TestAppCo
     }
 
     // Going to the waiting agent focuses its pane and clears the badge.
-    h.keys("cmd-shift-a");
+    h.keys("cmd-shift-a enter");
     assert_eq!(h.read(|v, _| v.ws.focused_pane()), Some(first));
     assert_eq!(h.system.0.borrow().badge, 0);
 

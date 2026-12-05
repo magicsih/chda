@@ -19,6 +19,8 @@ use chda_core::notifications::Severity;
 use chda_core::release::{Release, ReleaseCheck};
 mod agent_launch;
 mod agent_restart;
+mod attention;
+pub(crate) use attention::AttentionRow;
 mod children;
 mod commands;
 mod coordination;
@@ -93,7 +95,7 @@ actions!(
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,
-        GoToWaitingAgent,
+        ShowAttention,
         SelectTheme,
         SelectLightTheme,
         SelectDarkTheme,
@@ -160,7 +162,7 @@ pub(crate) enum CloseTarget {
     Pane(PaneId),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CloseFocus {
     tab: TabId,
     pane: Option<PaneId>,
@@ -397,8 +399,7 @@ pub struct WorkspaceView {
     config_problem: Option<String>,
     /// The theme palette shows a theme that is not the configured one yet.
     previewing_theme: bool,
-    /// The pane "go to waiting agent" jumped to last, to cycle onwards.
-    last_jump: Option<PaneId>,
+    attention: Option<attention::AttentionPanel>,
     /// Window frame, kept for session restore.
     bounds: Option<SavedBounds>,
     /// The app is quitting: panes going away must not shrink the saved
@@ -456,6 +457,7 @@ impl WorkspaceView {
                 saved: SavedWindow::default(),
                 panes: HashMap::new(),
                 sessions: HashMap::new(),
+                attention: Vec::new(),
             });
         Self::start_hook_receiver(env.clone(), window, cx);
         if !env.windows.borrow().watching_window_closes {
@@ -478,7 +480,9 @@ impl WorkspaceView {
                         let _ = registry.snapshot().save(dir);
                     }
                 }
+                let remaining = registry.entries.iter().map(|e| e.view.clone()).collect();
                 drop(registry);
+                Self::invalidate_attention_views(remaining, cx);
                 cx.defer(move |cx| {
                     for view in closed {
                         let _ = view.update(cx, |v, cx| {
@@ -566,7 +570,7 @@ impl WorkspaceView {
             config_watcher: None,
             config_problem: None,
             previewing_theme: false,
-            last_jump: None,
+            attention: None,
             bounds: None,
             quitting: false,
             self_weak: cx.entity().downgrade(),
@@ -1389,6 +1393,22 @@ impl WorkspaceView {
             {
                 return;
             }
+            // A replay of the exact completion must not unread a turn the
+            // user already opened. Working resets the completion timestamp.
+            if ev.kind == HookKind::Stopped
+                && ev.timestamp != 0
+                && self
+                    .ws
+                    .pane(pane)
+                    .and_then(|i| i.agent.as_ref())
+                    .is_some_and(|a| {
+                        a.agent == ev.agent
+                            && a.status == AgentStatus::Idle
+                            && a.since == ev.timestamp
+                    })
+            {
+                return;
+            }
             self.agent_report_at.insert(pane, ev.timestamp);
         }
         if matches!(ev.kind, HookKind::SessionStart | HookKind::PromptSubmitted)
@@ -1548,6 +1568,7 @@ impl WorkspaceView {
             .map(|(w, _)| w.clone())
             .unwrap_or_else(|| ev.cwd.clone());
         let looking = window_active
+            && self.attention.is_none()
             && match pane {
                 Some(p) => self.ws.focused_pane() == Some(p),
                 None => focused_cwd
@@ -1729,31 +1750,6 @@ impl WorkspaceView {
         self.sync_panes(cx);
         self.env.system.set_badge(self.ws.unseen_waiting());
         cx.notify();
-    }
-
-    /// Cycle through panes whose agent waits for input, then those with a
-    /// finished turn, newest first; scroll each to its last prompt.
-    fn go_to_waiting_agent(
-        &mut self,
-        _: &GoToWaitingAgent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let panes = self.ws.attention_panes();
-        if panes.is_empty() {
-            self.notify("No agent is waiting".into());
-            cx.notify();
-            return;
-        }
-        let next = match self
-            .last_jump
-            .and_then(|last| panes.iter().position(|p| *p == last))
-        {
-            Some(i) => panes[(i + 1) % panes.len()],
-            None => panes[0],
-        };
-        self.last_jump = Some(next);
-        self.jump_to_pane(next, window, cx);
     }
 
     /// Focus a pane (activating its tab) and scroll it to its last prompt.
@@ -2795,6 +2791,7 @@ impl WorkspaceView {
         self.sync_sidebar_selection(false, cx);
         self.sync_children(cx);
         self.resolve_status_waits();
+        self.refresh_attention_rows(cx);
         self.save_session();
         // The title bar also depends on refreshed worktree metadata.
         cx.notify();
@@ -3716,6 +3713,8 @@ impl WorkspaceView {
             // Compositors may reactivate the window after a resize. Keep an
             // open palette's input instead of sending its keys to the shell.
             window.focus(&palette.read(cx).input_focus(cx), cx);
+        } else if let Some(attention) = &self.attention {
+            window.focus(&attention.focus, cx);
         } else if let Some(pane) = self.ws.focused_pane()
             && let Some((view, _)) = self.panes.get(&pane)
         {
@@ -3736,7 +3735,7 @@ impl WorkspaceView {
         if let Some(pane) = self.ws.focused_pane() {
             self.pane_navigation.insert(pane, order);
         }
-        if !self.env.windows.borrow().update.adopting {
+        if self.attention.is_none() && !self.env.windows.borrow().update.adopting {
             self.reviewed_focused(cx);
         }
         // Session labels depend on split focus, even when no agent status or
@@ -6284,7 +6283,7 @@ impl WorkspaceView {
                 "used while the system is in Dark mode",
                 "dark_theme",
             ),
-            ("Go to waiting agent", "cmd-shift-a", "waiting_agent"),
+            ("Needs attention", "cmd-shift-a", "attention"),
             (
                 "View last diagram",
                 "Mermaid in this pane's output, rendered offline",
@@ -6736,7 +6735,7 @@ impl WorkspaceView {
                     };
                     window.dispatch_action(action, cx);
                 }
-                "waiting_agent" => self.go_to_waiting_agent(&GoToWaitingAgent, window, cx),
+                "attention" => self.show_attention(&ShowAttention, window, cx),
                 "theme" => self.select_theme(&SelectTheme, window, cx),
                 "light_theme" => self.select_light_theme(&SelectLightTheme, window, cx),
                 "dark_theme" => self.select_dark_theme(&SelectDarkTheme, window, cx),
@@ -6852,6 +6851,9 @@ impl WorkspaceView {
     }
 
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_attention(window, cx) {
+            return;
+        }
         if self.dismiss_floating(false, window, cx) {
             return;
         }
@@ -7683,6 +7685,7 @@ impl Render for WorkspaceView {
                 })
                 .into_any_element();
         }
+        let attention = self.render_attention(cx);
         let bg = hsla(self.settings.colors.background.unwrap_or_default());
         let fg = hsla(self.settings.colors.foreground.unwrap_or_default());
         let divider = blend(bg, fg, 0.2);
@@ -7727,6 +7730,10 @@ impl Render for WorkspaceView {
             .key_context("Workspace")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.attention_key(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if let Some(confirm) = this.confirm.as_mut() {
                     let key = &event.keystroke;
                     match key.key.as_str() {
@@ -7771,7 +7778,7 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(Self::increase_font_size))
             .on_action(cx.listener(Self::decrease_font_size))
             .on_action(cx.listener(Self::reset_font_size))
-            .on_action(cx.listener(Self::go_to_waiting_agent))
+            .on_action(cx.listener(Self::show_attention))
             .on_action(cx.listener(Self::select_theme))
             .on_action(cx.listener(Self::select_light_theme))
             .on_action(cx.listener(Self::select_dark_theme))
@@ -7945,6 +7952,7 @@ impl Render for WorkspaceView {
             .children(self.render_child_details(cx))
             .children(self.render_identicon_preview(cx))
             .children(self.render_share_sheet(cx))
+            .children(attention)
             .into_any_element();
         platform::window_frame(content, window, bg, fg)
     }

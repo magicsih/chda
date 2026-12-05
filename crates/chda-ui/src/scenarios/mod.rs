@@ -6,6 +6,7 @@
 mod agent_launch;
 mod agent_restart;
 mod agents;
+mod attention;
 mod children;
 mod closing;
 mod commands;
