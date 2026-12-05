@@ -545,7 +545,13 @@ class ReleaseNotesTests(unittest.TestCase):
                      'GUI launch', 'session-preserving update', 'GUI IPC', 'shell PID',
                      'notarization', 'immutable', 'v1.9.0-publication-approval.md'):
             self.assertIn(text, notes)
-        self.assertEqual(release.exception_notes('v1.9.1'), '')
+        self.assertEqual(release.exception_notes('v1.9.2'), '')
+
+    def test_v191_notes_require_all_three_requested_checks(self):
+        notes = release.exception_notes('v1.9.1')
+        for item in ('both full native E2E runs', 'Automation permission prompt',
+                     'Codex Computer Use connection', 'original shell PID'):
+            self.assertIn(item, notes)
 
 def reduced_exception_record():
     record = json.loads(exception_record())
@@ -699,6 +705,35 @@ class V152ExceptionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.validate_evidence(data, 'v1.5.3', SHA, TREE, CONFIG,
                                       'before-build', now=NOW, exception_record=record)
+
+
+class V191ExceptionTests(unittest.TestCase):
+    def test_focused_patch_approval_requires_all_exact_signed_archive_checks(self):
+        record = json.loads(v152_exception_record())
+        record.update(
+            tag='v1.9.1',
+            owner_instruction='이번 패치 한정으로 요청한 세 항목과 서명·공증·CI 검수 후 공개',
+        )
+        record = json.dumps(record, sort_keys=True, ensure_ascii=False)
+        checks = release.ARTIFACT_CHECKS | {
+            'automation-permission-prompt', 'computer-use-connection',
+        }
+
+        def verify(data):
+            data['candidate']['tag'] = 'v1.9.1'
+            return release.validate_evidence(
+                data, 'v1.9.1', SHA, TREE, CONFIG, data['stage'], now=NOW,
+                exception_record=record, built_at=timestamp(1), artifact_sha256='a' * 64)
+
+        before_build = v152_exception_evidence(record)
+        self.assertEqual(verify(before_build)['native_result'], 'blocked')
+        before_deploy = v152_exception_evidence(record, 'before-deploy')
+        before_deploy['signed_artifact']['checks'] = sorted(checks)
+        self.assertEqual(verify(before_deploy)['native_result'], 'blocked')
+        for missing in checks:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                before_deploy['signed_artifact']['checks'] = sorted(checks - {missing})
+                verify(before_deploy)
 
 
 def postbuild_exception_record(original):
