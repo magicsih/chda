@@ -139,7 +139,8 @@ jobs:
 
   windows:
     name: Windows build
-    runs-on: windows-latest
+    # The Visual Studio 2026 STL requires a newer Clang than Zig 0.16 provides.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
