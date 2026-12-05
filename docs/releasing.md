@@ -97,6 +97,11 @@ v1.9.0의 `ad06259` 후보에 한해 사용자가 전체 native 검수 3회, 전
 `native_result: blocked`를 유지한다. CI, 서명, 공증, Gatekeeper, 두 CPU 구조,
 업데이트 서명, checksum과 동일 draft 공개는 유지하며 다른 후보에는 적용하지 않는다.
 
+v1.9.1의 [한정 승인](releases/v1.9.1-publication-approval.md)은 전체 native 검수 3회와
+전체 E2E 2회만 생략한다. 공개 전 공식 서명 ZIP으로 macOS 자동화 권한 팝업,
+Codex Computer Use 연결, GUI 실행과 IPC, 실제 업데이트 후 기존 셸 PID를 모두 확인한다.
+CI, 서명, 공증, Gatekeeper, universal, Sparkle 서명, checksum과 동일 draft 공개 조건을 적용한다.
+
 ## 버전 정책
 
 `v0.1.24` 다음 릴리스부터 `v1.0.25`로 전환한다. 마지막 자리 `25`는 기존
