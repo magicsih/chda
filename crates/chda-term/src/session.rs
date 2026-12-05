@@ -149,6 +149,8 @@ pub struct DetachedSession {
     pub snapshot: Vec<u8>,
     /// The terminal size the snapshot was taken at.
     pub size: Size,
+    /// Row of the last prompt at the size of the saved screen.
+    pub last_prompt_row: Option<usize>,
 }
 
 enum Msg {
@@ -235,6 +237,7 @@ impl Session {
         let restore = Restore {
             snapshot: detached.snapshot,
             size: detached.size,
+            last_prompt_row: detached.last_prompt_row,
         };
         Self::start(opts, pty, Some(restore), events, wake, true)
     }
@@ -440,6 +443,7 @@ struct Owned {
 struct Restore {
     snapshot: Vec<u8>,
     size: Size,
+    last_prompt_row: Option<usize>,
 }
 
 fn spawn_reader(mut reader: PtyReader, tx: Sender<Msg>) {
@@ -491,6 +495,7 @@ fn run(
     let _ = term.set_colors(&opts.colors);
     if let Some(restore) = restore {
         term.feed(&restore.snapshot);
+        term.restore_prompt(restore.last_prompt_row);
         // Rebuilding the screen is not news: no replies to the child, no
         // bell or prompt events.
         let _ = term.take_effects();
@@ -600,12 +605,14 @@ fn run(
             match pty.try_wait() {
                 Ok(None) => {
                     let size = term.size();
+                    let last_prompt_row = term.latest_prompt_row();
                     match term.snapshot().map_err(std::io::Error::other) {
                         Ok(snapshot) => {
                             let _ = reply.send(Ok(DetachedSession {
                                 pty: handle,
                                 snapshot,
                                 size,
+                                last_prompt_row,
                             }));
                             return;
                         }
@@ -1055,6 +1062,7 @@ mod tests {
             pty: detached.pty.try_clone().unwrap(),
             snapshot: detached.snapshot.clone(),
             size: detached.size,
+            last_prompt_row: detached.last_prompt_row,
         };
         let (tx, rx) = mpsc::channel();
         let prepared =
@@ -1090,9 +1098,14 @@ mod tests {
         let mut p = Probe::spawn(&[
             "/bin/sh",
             "-c",
-            "echo before; read x; echo after:$x; read y",
+            r"printf 'a long setup line that wraps after the destination window resizes\n\n'
+              printf '\033]133;A\007agent launch prompt\033]133;C\007\n'
+              i=0; while [ $i -lt 80 ]; do echo build-$i; i=$((i+1)); done
+              echo pre-adoption-tail; read x; echo after:$x; read y",
         ]);
-        p.wait_for_text("before");
+        p.wait_for_text("pre-adoption-tail");
+        p.session.jump_to_last_prompt();
+        p.wait_for_text("agent launch prompt");
         let detached = p
             .session
             .detach()
@@ -1119,7 +1132,10 @@ mod tests {
             events,
             seen: Vec::new(),
         };
-        q.wait_for_text("before");
+        q.wait_for_text("pre-adoption-tail");
+        q.session.jump_to_last_prompt();
+        q.wait_for_text("agent launch prompt");
+        assert_eq!(q.session.frame().row_text(0), "agent launch prompt");
         q.session.text("hi\r".into());
         q.wait_for_text("after:hi");
         q.session.text("\r".into());

@@ -197,6 +197,7 @@ fn run_inner(inherited: Option<(chda_core::handoff::Handoff, chda_term::handoff:
                     cols: pane.cols,
                     rows: pane.rows,
                 },
+                last_prompt_row: None,
             };
             registry.update.inherited.insert(pane.pane, (pane, session));
         }
