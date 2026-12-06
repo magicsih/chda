@@ -91,7 +91,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(platform::shortcut("cmd-+"), IncreaseFontSize, None),
         KeyBinding::new(platform::shortcut("cmd--"), DecreaseFontSize, None),
         KeyBinding::new(platform::shortcut("cmd-alt-0"), ResetFontSize, None),
-        KeyBinding::new(platform::shortcut("cmd-shift-a"), GoToWaitingAgent, None),
+        KeyBinding::new(platform::shortcut("cmd-shift-a"), ShowAttention, None),
         KeyBinding::new(platform::shortcut("cmd-,"), OpenConfig, None),
         KeyBinding::new(platform::shortcut("cmd-shift-,"), ReloadConfig, None),
         KeyBinding::new(platform::shortcut("cmd-m"), Minimize, None),
@@ -197,6 +197,7 @@ fn run_inner(inherited: Option<(chda_core::handoff::Handoff, chda_term::handoff:
                     cols: pane.cols,
                     rows: pane.rows,
                 },
+                last_prompt_row: None,
             };
             registry.update.inherited.insert(pane.pane, (pane, session));
         }

@@ -124,6 +124,7 @@ impl WorkspaceView {
                 code: status.map(|s| s.code),
                 signal: status.and_then(|s| s.signal.clone()),
                 error: None,
+                observed_at: now_ms(),
             });
         }
         if let Some(Err(error)) = output {
@@ -234,6 +235,7 @@ impl WorkspaceView {
                 "The directory {} is missing; no shell was started",
                 path.display()
             )));
+            self.refresh_attention_rows(cx);
             cx.notify();
             return;
         }

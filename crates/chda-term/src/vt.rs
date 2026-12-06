@@ -136,6 +136,8 @@ pub struct Terminal {
     generation: u64,
     /// Absolute row of the prompt the cursor last sat on.
     last_prompt_row: Option<u64>,
+    /// The last prompt in the screen restored from a moved terminal.
+    restored_prompt: Option<(Screen, TrackedGridRef)>,
     search: Option<Search>,
     placements: PlacementIterator<'static>,
     /// Decoded Kitty images by id, reused across frames until the image
@@ -224,6 +226,7 @@ impl Terminal {
             hooks,
             generation: 0,
             last_prompt_row: None,
+            restored_prompt: None,
             search: None,
             placements: PlacementIterator::new()?,
             images: HashMap::new(),
@@ -480,8 +483,15 @@ impl Terminal {
     /// Scroll so the last prompt (OSC 133 A) sits at the top, or to the
     /// bottom when there is none. Looks back at most `MAX_PROMPT_SCAN` rows.
     pub fn jump_to_last_prompt(&mut self) {
+        match self.latest_prompt_row() {
+            Some(row) => self.vt.scroll_viewport(ScrollViewport::Row(row)),
+            None => self.vt.scroll_viewport(ScrollViewport::Bottom),
+        }
+    }
+
+    pub(crate) fn latest_prompt_row(&self) -> Option<usize> {
         const MAX_PROMPT_SCAN: usize = 100_000;
-        let total = self.vt.total_rows().unwrap_or(0);
+        let total = self.vt.total_rows().ok()?;
         let is_prompt = |y: usize| {
             let point = Point::Screen(PointCoordinate { x: 0, y: y as u32 });
             self.vt
@@ -490,13 +500,31 @@ impl Terminal {
                 .and_then(|row| row.semantic_prompt())
                 .is_ok_and(|p| p == RowSemanticPrompt::Prompt)
         };
-        let found = (total.saturating_sub(MAX_PROMPT_SCAN)..total)
+        let live = (total.saturating_sub(MAX_PROMPT_SCAN)..total)
             .rev()
             .find(|&y| is_prompt(y) && (y == 0 || !is_prompt(y - 1)));
-        match found {
-            Some(y) => self.vt.scroll_viewport(ScrollViewport::Row(y)),
-            None => self.vt.scroll_viewport(ScrollViewport::Bottom),
-        }
+        let restored = self
+            .restored_prompt
+            .as_ref()
+            .filter(|(screen, _)| self.vt.active_screen().ok() == Some(*screen))
+            .and_then(|(_, anchor)| anchor.point(PointSpace::Screen).ok().flatten())
+            .map(|point| point.y as usize);
+        live.max(restored)
+    }
+
+    // The VT formatter reconstructs text and modes without prompt marks.
+    pub(crate) fn restore_prompt(&mut self, row: Option<usize>) {
+        self.restored_prompt = row.and_then(|row| {
+            let point = Point::Screen(PointCoordinate {
+                x: 0,
+                y: row.try_into().ok()?,
+            });
+            // Anchor the recovered row before the adopting window resizes it.
+            Some((
+                self.vt.active_screen().ok()?,
+                self.vt.track_grid_ref(point).ok()?,
+            ))
+        });
     }
 
     /// Start, change or (with `None`) end a scrollback search. The newest

@@ -1005,6 +1005,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
  "pulldown-cmark",
+ "raw-window-handle",
  "serde_json",
  "skrifa 0.40.0",
  "sysinfo",

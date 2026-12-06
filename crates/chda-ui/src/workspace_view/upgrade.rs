@@ -291,6 +291,7 @@ impl WorkspaceView {
                                     pty,
                                     snapshot: session.snapshot.clone(),
                                     size: session.size,
+                                    last_prompt_row: session.last_prompt_row,
                                 };
                                 let (target, terminal) = targets
                                     .get(&id)

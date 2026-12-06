@@ -184,6 +184,7 @@ mod tests {
             code: Some(7),
             signal: None,
             error: None,
+            observed_at: 0,
         });
         let mut state = Handoff::default();
         state.session.windows.push(ws.handoff_snapshot());

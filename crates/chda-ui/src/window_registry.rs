@@ -1,5 +1,5 @@
 //! App-owned window state: unique pane routing, recent navigation and one save.
-use crate::workspace_view::WorkspaceView;
+use crate::workspace_view::{AttentionRow, WorkspaceView};
 use chda_core::{PaneId, SavedSession, SavedWindow, agents::control::Incoming};
 use gpui::{AnyWindowHandle, WeakEntity, WindowId};
 use std::{collections::HashMap, path::PathBuf, sync::mpsc};
@@ -11,6 +11,7 @@ pub(crate) struct WindowEntry {
     pub saved: SavedWindow,
     pub panes: HashMap<PaneId, (PathBuf, u64)>,
     pub sessions: HashMap<PaneId, (String, String, bool)>,
+    pub attention: Vec<AttentionRow>,
 }
 #[derive(Default)]
 pub(crate) struct WindowRegistry {
