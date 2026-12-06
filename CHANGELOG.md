@@ -4,6 +4,12 @@ All notable changes to chda. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); entries are
 generated from conventional commit messages by release-plz.
 
+## [1.10.0](https://github.com/magicsih/chda/compare/v1.9.1...v1.10.0) - 2026-12-06
+
+### Added
+
+- *(agents)* 모든 창의 확인할 일을 한곳에 표시 ([#329](https://github.com/magicsih/chda/pull/329))
+
 ## [1.9.1](https://github.com/magicsih/chda/compare/v1.9.0...v1.9.1) - 2026-12-05
 
 ### Fixed
