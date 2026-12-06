@@ -1,0 +1,18 @@
+{
+  "accepted_at": "2026-12-06T01:03:04Z",
+  "accepted_interpretation": "publish-with-incomplete-native-validation",
+  "blocked_evidence_sha256": "cebe6b782ea97eec4edbc3c1cc50cff3e9f5ff9997570318319d124780e54783",
+  "config_sha256": "34e0f9070078f692a29e7007560125ad7d0ec9dfa016619a52b7b99a959ada7e",
+  "incomplete_checks": [
+    "before-build-native-e2e",
+    "before-deploy-native-e2e",
+    "three-native-review-rounds"
+  ],
+  "independent_assessment_sha256": "9aecce5c772193b37968d933a8314421d5ec4d767bc6fdbabfeed48ab67a79b5",
+  "owner": "magicsih",
+  "owner_instruction": "v1.10.0 변경 범위 검수 후 공개",
+  "schema": 1,
+  "sha": "0c4d8e6255677ab4ecc3f283bbaae844912b0160",
+  "tag": "v1.10.0",
+  "tree": "4fe018d48305b3a9117c2c87e2bfb7193d85cc3d"
+}

@@ -102,6 +102,11 @@ v1.9.1의 [한정 승인](releases/v1.9.1-publication-approval.md)은 전체 nat
 Codex Computer Use 연결, GUI 실행과 IPC, 실제 업데이트 후 기존 셸 PID를 모두 확인한다.
 CI, 서명, 공증, Gatekeeper, universal, Sparkle 서명, checksum과 동일 draft 공개 조건을 적용한다.
 
+v1.10.0의 [한정 승인](releases/v1.10.0-publication-approval.md)은 43개 조건 전체의
+독립 검수 3회와 전체 E2E 2회를 생략한다. #329 변경 범위의 독립 검수와 CI를 확인하고,
+공식 서명 ZIP에서 Needs attention, GUI 실행 및 IPC, 실제 업데이트와 기존 셸 PID 보존을
+확인한다. 기존 서명, 공증, 아키텍처, 업데이트 서명, 체크섬과 동일 draft 공개 조건을 적용한다.
+
 ## 버전 정책
 
 `v0.1.24` 다음 릴리스부터 `v1.0.25`로 전환한다. 마지막 자리 `25`는 기존
