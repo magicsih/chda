@@ -43,6 +43,7 @@ ARTIFACT_CHECKS = frozenset(('signed-launch', 'session-preserving-update',
                             'gui-ipc', 'shell-pid-preservation'))
 V191_ARTIFACT_CHECKS = ARTIFACT_CHECKS | frozenset((
     'automation-permission-prompt', 'computer-use-connection'))
+V1100_ARTIFACT_CHECKS = ARTIFACT_CHECKS | {'needs-attention'}
 EXCEPTION_CHECKS = ARTIFACT_CHECKS | frozenset((
     'three-native-review-rounds', 'before-build-native-e2e', 'before-deploy-native-e2e'))
 EXCEPTION_PATH = 'docs/releases/v0.1.21-native-input-exception.json'
@@ -59,6 +60,7 @@ EXCEPTION_PATHS = {
     'v1.8.0': 'docs/releases/v1.8.0-publication-approval.json',
     'v1.9.0': 'docs/releases/v1.9.0-publication-approval.json',
     'v1.9.1': 'docs/releases/v1.9.1-publication-approval.json',
+    'v1.10.0': 'docs/releases/v1.10.0-publication-approval.json',
 }
 OWNER_INSTRUCTIONS = {
     'v0.1.21': '이제 좀 공개해라 좀',
@@ -68,6 +70,7 @@ OWNER_INSTRUCTIONS = {
     'v1.8.0': '다음 버전으로 출시까지 진행해',
     'v1.9.0': 'CI 통과·머지·v1.9.0 태그 후, 미완료 네이티브 검수(독립 3회 검수·전체 E2E·서명 ZIP 업데이트 확인)를 생략하는 한정 공개 승인(v1.9.0-publication-approval)으로 Release 빌드·공개·Homebrew 반영까지 진행',
     'v1.9.1': '이번 패치 한정으로 요청한 세 항목과 서명·공증·CI 검수 후 공개',
+    'v1.10.0': 'v1.10.0 변경 범위 검수 후 공개',
     'v0.1.22': '예외 출시: 반복 검수 생략 (권장)',
     'v0.1.23': 'PR 병합하고 공개해 빨리. 아무도 쓰는 사람도 없는데 뭘 자꾸 뜸을드려 빨리 빨리 좀 해 그냥',
     'v0.1.24': '공개 하자',
@@ -192,7 +195,7 @@ def validate_exception(data, record_text, tag, sha, tree, config, stage, now,
     require(tag in EXCEPTION_PATHS and record_text is not None,
             'This release has no recorded owner exception')
     reduced = tag == 'v0.1.22'
-    requires_artifact = reduced or tag in ('v1.5.2', 'v1.9.1')
+    requires_artifact = reduced or tag in ('v1.5.2', 'v1.9.1', 'v1.10.0')
     record = read_json_text(record_text)
     record_names = ('schema', 'tag', 'sha', 'tree', 'config_sha256', 'owner',
                     'owner_instruction', 'accepted_interpretation', 'accepted_at',
@@ -266,7 +269,10 @@ def validate_exception(data, record_text, tag, sha, tree, config, stage, now,
                                              config, checked, built_at, artifact_sha256)
             else:
                 require(artifact['result'] == 'passed', 'Signed artifact verification did not pass')
-                checks = V191_ARTIFACT_CHECKS if tag == 'v1.9.1' else ARTIFACT_CHECKS
+                checks = {
+                    'v1.9.1': V191_ARTIFACT_CHECKS,
+                    'v1.10.0': V1100_ARTIFACT_CHECKS,
+                }.get(tag, ARTIFACT_CHECKS)
                 unique_items(artifact['checks'], checks)
     return data
 
@@ -601,6 +607,14 @@ def native_archive(root, tag):
 
 def exception_notes(tag):
     """Per-version validation notices for explicitly approved releases."""
+    if tag == 'v1.10.0':
+        return ('**⌘⇧A** 또는 **Agents → Needs Attention**에서 열린 창의 입력 대기, '
+                '실행 실패, 미확인 완료를 확인할 수 있습니다. 항목을 고르면 해당 터미널이 열립니다.\n\n'
+                '이번 버전은 변경 기능 독립 검수와 공식 서명 ZIP에서의 기능, GUI·IPC, '
+                '실제 업데이트 후 기존 셸 유지를 공개 조건으로 삼았습니다. '
+                '43개 조건 전체의 반복 검수와 전체 E2E 두 회는 생략했습니다. '
+                '[검수 범위](https://github.com/%s/blob/main/docs/releases/'
+                'v1.10.0-publication-approval.md).\n\n' % REPO)
     if tag == 'v1.9.1':
         return ('Full native UI validation is incomplete. For this patch, the owner approved '
                 'omitting three full native review rounds and both full native E2E runs. '
