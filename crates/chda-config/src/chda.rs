@@ -123,6 +123,17 @@ pub struct ProjectSection {
     pub collapsed: bool,
 }
 
+/// A project made of several repositories: its root folder is a `repos`
+/// entry and `repos` here names the registered repositories it groups. Its
+/// worktrees create one branch in several of them, side by side in one
+/// folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct MultiRepoProject {
+    /// Main worktree paths of the member repositories, in display order.
+    pub repos: Vec<PathBuf>,
+}
+
 /// A `[[commands]]` entry: a command line run through the login shell in a
 /// worktree, e.g. `name = "lazygit"`, `run = "lazygit"`, `open = "floating"`,
 /// `key = "cmd-shift-g"`. Every field is optional here so one broken entry
@@ -171,6 +182,9 @@ pub struct ChdaConfig {
     pub project_sections: Vec<ProjectSection>,
     /// Main repository path to section id; missing ids mean Uncategorized.
     pub repo_sections: BTreeMap<PathBuf, String>,
+    /// Multi-repo projects by root folder; the root is also a `repos` entry.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub multi_repo_projects: BTreeMap<PathBuf, MultiRepoProject>,
     pub uncategorized_collapsed: bool,
     /// Template with `{repo_parent}`, `{repo_name}` and `{branch}`.
     pub worktree_path_template: String,
@@ -238,6 +252,7 @@ impl Default for ChdaConfig {
             repos: Vec::new(),
             project_sections: Vec::new(),
             repo_sections: BTreeMap::new(),
+            multi_repo_projects: BTreeMap::new(),
             uncategorized_collapsed: false,
             worktree_path_template: DEFAULT_WORKTREE_TEMPLATE.into(),
             default_action: DefaultAction::Terminal,
@@ -444,6 +459,83 @@ impl ChdaConfig {
         (valid, problems)
     }
 
+    /// The member repositories of the multi-repo project rooted at `root`.
+    pub fn multi_repo_members(&self, root: &Path) -> Option<&[PathBuf]> {
+        self.multi_repo_projects
+            .get(root)
+            .map(|p| p.repos.as_slice())
+    }
+
+    /// One message per multi-repo project setting chda cannot use: a root
+    /// that is not registered, a member that is not a registered repository
+    /// or is the root itself, a member listed twice, or two members whose
+    /// folders share a name (both would need the same folder in a task).
+    pub fn multi_repo_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        for (root, project) in &self.multi_repo_projects {
+            let shown = root.display();
+            if !self.repos.contains(root) {
+                problems.push(format!(
+                    "multi-repo project {shown} is not in `repos`; add the folder first"
+                ));
+            }
+            let mut names: Vec<&std::ffi::OsStr> = Vec::new();
+            for (i, member) in project.repos.iter().enumerate() {
+                let problem = if member == root {
+                    Some("is the project folder itself".to_owned())
+                } else if project.repos[..i].contains(member) {
+                    Some("is listed twice".to_owned())
+                } else if !self.repos.contains(member) {
+                    Some("is not a registered repository".to_owned())
+                } else {
+                    match member.file_name() {
+                        None => Some("has no folder name".to_owned()),
+                        Some(name) if names.contains(&name) => Some(format!(
+                            "has the same folder name as another member ({})",
+                            name.to_string_lossy()
+                        )),
+                        Some(name) => {
+                            names.push(name);
+                            None
+                        }
+                    }
+                };
+                if let Some(why) = problem {
+                    problems.push(format!(
+                        "multi-repo project {shown}: {} {why}",
+                        member.display()
+                    ));
+                }
+            }
+        }
+        problems
+    }
+
+    /// The members of the multi-repo project at `root` that a task can
+    /// hold: registered, not the root, listed once and with a folder name no
+    /// earlier member uses. Others are reported by [`Self::multi_repo_problems`].
+    pub fn usable_multi_repo_members(&self, root: &Path) -> Vec<PathBuf> {
+        let mut usable: Vec<PathBuf> = Vec::new();
+        for member in self.multi_repo_members(root).unwrap_or_default() {
+            let name = member.file_name();
+            if member != root
+                && name.is_some()
+                && self.repos.contains(member)
+                && !usable.iter().any(|u| u == member || u.file_name() == name)
+            {
+                usable.push(member.clone());
+            }
+        }
+        usable
+    }
+
+    /// The folder of the multi-repo worktree on `branch` of the project at
+    /// `root`: the worktree path template applied to the root, so the
+    /// default puts it beside the root like a repository's worktrees.
+    pub fn multi_repo_task_path(&self, root: &Path, branch: &str) -> PathBuf {
+        self.worktree_path(root, branch)
+    }
+
     /// Resolve the worktree path for `branch` of the repository at `repo`.
     /// Slashes in the branch become dashes so the path stays flat.
     pub fn worktree_path(&self, repo: &Path, branch: &str) -> PathBuf {
@@ -516,6 +608,69 @@ mod tests {
         assert!(!again.assign_repo_section(std::path::Path::new("/folder"), None));
     }
     use super::*;
+
+    #[test]
+    fn multi_repo_projects_round_trip_and_report_unusable_members() {
+        let text = r#"repos = ["/w/acme", "/w/acme/api", "/w/acme/web", "/x/api"]
+
+[multi-repo-projects."/w/acme"]
+repos = ["/w/acme/api", "/w/acme/web", "/w/acme/web", "/x/api", "/w/acme", "/w/gone"]
+"#;
+        let c = ChdaConfig::parse(text).unwrap();
+        let root = Path::new("/w/acme");
+        assert_eq!(c.multi_repo_members(root).unwrap().len(), 6);
+        assert_eq!(
+            c.usable_multi_repo_members(root),
+            vec![PathBuf::from("/w/acme/api"), PathBuf::from("/w/acme/web")]
+        );
+        let problems = c.multi_repo_problems();
+        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("/w/acme/web is listed twice"))
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("same folder name") && p.contains("/x/api"))
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("is the project folder itself"))
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("/w/gone is not a registered repository"))
+        );
+        assert_eq!(
+            c.multi_repo_task_path(root, "feat/login"),
+            PathBuf::from("/w/acme.worktrees/feat-login")
+        );
+        // Task folders follow a custom worktree template like any worktree.
+        let custom = ChdaConfig {
+            worktree_path_template: "/tmp/trees/{repo_name}/{branch}".into(),
+            ..c.clone()
+        };
+        assert_eq!(
+            custom.multi_repo_task_path(root, "feat/login"),
+            PathBuf::from("/tmp/trees/acme/feat-login")
+        );
+        let again = ChdaConfig::parse(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(again, c);
+        let unregistered =
+            ChdaConfig::parse("repos = []\n[multi-repo-projects.\"/w/acme\"]\nrepos = []\n")
+                .unwrap();
+        assert_eq!(unregistered.multi_repo_problems().len(), 1);
+        assert!(ChdaConfig::default().multi_repo_projects.is_empty());
+        assert!(
+            !toml::to_string(&ChdaConfig::default())
+                .unwrap()
+                .contains("[multi-repo")
+        );
+    }
 
     #[test]
     fn round_trips_and_resolves_worktree_paths() {

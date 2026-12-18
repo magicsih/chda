@@ -27,6 +27,7 @@ mod mcp;
 mod menus;
 mod mouse;
 mod moves;
+mod multi_repo;
 mod navigation;
 mod notifications;
 mod palette;

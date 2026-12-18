@@ -205,6 +205,11 @@ pub fn create_worktree(
     chda_git::add_worktree(repo, branch, path, base)
 }
 
+/// The local branch names of `repo`.
+pub fn local_branches(repo: &Path) -> io::Result<Vec<String>> {
+    chda_git::local_branches(repo)
+}
+
 /// A random readable branch name (`brisk-otter`) that is neither a local
 /// branch of `repo` nor would land on an existing folder via `path_of`.
 pub fn new_branch_name(repo: &Path, path_of: impl Fn(&str) -> PathBuf) -> String {

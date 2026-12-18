@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "level": "L3",
+  "redesign": true,
+  "environments": [
+    "dev"
+  ],
+  "baseline_sha": "d6b1dc6",
+  "approved_by": "Owner decisions on 2026-12-18: shared task folder (A), members stay listed as projects, guidance files written by default, L3 through public release",
+  "release": {
+    "requested": true,
+    "markets": [
+      "github-macos"
+    ],
+    "endpoint": "public",
+    "validationPolicy": "docs/releasing.md",
+    "distributionPolicy": "Linux publication remains separate (ADR 0021); Linux and Windows CI remain required"
+  },
+  "checks": [
+    "Config round-trip without and with multi-repo-projects; unregistered members and duplicate member folder names rejected with a message",
+    "Task derivation from member worktrees under the default and a custom worktree-path-template; outside-chda creation and deletion",
+    "Longest-prefix routing: project root, task folder, member worktree and a single-repository worktree of a member",
+    "Creation across temporary repositories: new and existing branches, notes, rollback after a failure in a later member keeping pre-existing branches",
+    "Guidance files: written, rewritten on member change, left alone once the marker is removed",
+    "Deletion: blockers listed, members trashed, panes closed, empty folder removed, other files kept and named",
+    "Preparation: launch waits for every member plan, failure blocks, explicit skip proceeds",
+    "GPUI scenarios with real zsh and git: add a folder of repositories, create, open terminal and agent at the task folder, hook status and Sessions label, chip open and menu, add repository, delete, restore",
+    "MCP create_worktree from a task folder returns the in-app message; list_worktrees unchanged",
+    "Three independent native review rounds in a disposable macOS app: dark, light and narrow sidebar, many members; installed Claude Code and Codex started in a task folder without paid requests, trust prompts recorded",
+    "cargo fmt --all --check",
+    "cargo clippy --workspace --all-targets -- -D warnings",
+    "cargo test --workspace",
+    "Product docs generation and desktop/narrow Pages rendering",
+    "CI macOS and Linux tests, Windows build and required PR checks"
+  ]
+}

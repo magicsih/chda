@@ -2,6 +2,7 @@
 //! tab. Rows keep their place whatever their status; only tabs and panes
 //! opening, closing or gaining an agent change the list.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::{AgentStatus, PaneId, Sidebar, Tab, TabContent, TabId, Workspace};
@@ -262,7 +263,28 @@ pub fn session_rows(
         }
     }
     rows.extend(terminals);
+    name_repos_of_shared_titles(&mut rows);
     rows
+}
+
+/// Rows of different repositories with the same title read with their
+/// repository, as branch names do: a multi-repo task and its members share
+/// one note.
+fn name_repos_of_shared_titles(rows: &mut [SessionRow]) {
+    let mut repos: HashMap<String, HashSet<Option<String>>> = HashMap::new();
+    for row in rows.iter() {
+        repos
+            .entry(row.title.clone())
+            .or_default()
+            .insert(row.repo.clone());
+    }
+    for row in rows {
+        if let Some(repo) = &row.repo
+            && repos.get(&row.title).is_some_and(|r| r.len() > 1)
+        {
+            row.title = format!("{repo} / {}", row.title);
+        }
+    }
 }
 
 /// Latest output in any of a tab's panes, and the latest work before a restart.
@@ -520,6 +542,48 @@ mod tests {
         agent(&mut ws, pane, "claude", AgentStatus::Idle, false);
         let rows = session_rows(&ws, &Sidebar::new(), ActiveLabel::Branch);
         assert_eq!((rows[0].status, rows[0].status_label()), (None, "Terminal"));
+    }
+
+    #[test]
+    fn one_note_in_two_repositories_reads_with_each_repository() {
+        // A multi-repo task folder and its api member share the task's note.
+        let mut sidebar = Sidebar::new();
+        for (repo, worktree, note) in [
+            ("/w/acme", "/w/acme.worktrees/login", "Passkeys"),
+            ("/w/acme/api", "/w/acme.worktrees/login/api", "Passkeys"),
+            ("/w/acme/web", "/w/acme.worktrees/login/web", "Only web"),
+        ] {
+            sidebar.add_repo(repo.into());
+            sidebar.set_worktrees(
+                Path::new(repo),
+                vec![crate::WorktreeEntry {
+                    path: worktree.into(),
+                    branch: Some("login".into()),
+                    note: Some(note.into()),
+                    ..Default::default()
+                }],
+            );
+        }
+        let (mut ws, tabs, panes) = fixture();
+        for (pane, repo, cwd) in [
+            (panes[1], "/w/acme", "/w/acme.worktrees/login"),
+            (panes[2], "/w/acme/api", "/w/acme.worktrees/login/api"),
+            (panes[0], "/w/acme/web", "/w/acme.worktrees/login/web"),
+        ] {
+            let info = ws.pane_mut(pane).unwrap();
+            info.cwd = Some(cwd.into());
+            info.branch = Some("login".into());
+            info.repo = Some(repo.into());
+        }
+        let rows = session_rows(&ws, &sidebar, ActiveLabel::Alias);
+        let title = |key| rows.iter().find(|r| r.key == key).map(|r| r.title.as_str());
+        assert_eq!(title(SessionKey::Pane(panes[1])), Some("acme / Passkeys"));
+        assert_eq!(title(SessionKey::Pane(panes[2])), Some("api / Passkeys"));
+        assert_eq!(
+            title(SessionKey::Tab(tabs[0])),
+            Some("Only web"),
+            "a note of its own stands alone"
+        );
     }
 
     #[test]
