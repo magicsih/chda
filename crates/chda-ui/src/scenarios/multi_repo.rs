@@ -410,7 +410,8 @@ fn creation_that_fails_in_one_repository_leaves_nothing_behind(cx: &mut TestAppC
 }
 
 /// In the default 960x640 window the sheet of a six-repository project
-/// scrolls its fields, not its buttons: Create stays in view.
+/// scrolls its fields, not its buttons: Create stays in view, and where
+/// the worktrees go comes before the long repository list.
 #[gpui::test]
 fn a_tall_sheet_keeps_its_buttons_in_view(cx: &mut TestAppContext) {
     let mut shop = PathBuf::new();
@@ -432,6 +433,9 @@ fn a_tall_sheet_keeps_its_buttons_in_view(cx: &mut TestAppContext) {
     h.cx.run_until_parked();
     h.cx.update(|window, cx| window.simulate_next_frame(cx));
     let panel = h.cx.debug_bounds("form-panel").expect("the sheet is drawn");
+    let body =
+        h.cx.debug_bounds("form-body")
+            .expect("the fields are drawn");
     for control in ["form-cancel", "form-submit"] {
         let button = h.cx.debug_bounds(control).expect("its buttons are drawn");
         assert!(
@@ -439,6 +443,16 @@ fn a_tall_sheet_keeps_its_buttons_in_view(cx: &mut TestAppContext) {
             "{control} {button:?} is outside the sheet {panel:?}"
         );
     }
+    // The repository list grows with the project; where the worktrees go
+    // sits above it, so it starts in view.
+    let destination =
+        h.cx.debug_bounds("sheet-destination")
+            .expect("the destination");
+    let first = h.cx.debug_bounds("task-member-0").expect("the list");
+    assert!(
+        destination.bottom() <= first.top() && destination.top() < body.bottom(),
+        "the destination {destination:?} is below the list {first:?} or the fields {body:?}"
+    );
     click(&mut h, "form-submit");
     let task = shop.parent().unwrap().join("shop.worktrees");
     h.wait_for("the worktrees", move |_, _| task.exists());

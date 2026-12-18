@@ -7613,12 +7613,8 @@ impl WorkspaceView {
                     .child("Note · optional")
                     .child(div().min_h(px(72.0)).child(sheet.note.clone())),
             )
-            .children(
-                sheet
-                    .members
-                    .as_ref()
-                    .map(|choices| self.render_member_choices(choices, branch, cx)),
-            )
+            // Where the worktrees go stays above a long repository list, so
+            // the sheet shows it without scrolling.
             .child(
                 div()
                     .p_2()
@@ -7639,6 +7635,12 @@ impl WorkspaceView {
                             .text_sm()
                             .child(destination.replace('/', "/\u{200b}")),
                     ),
+            )
+            .children(
+                sheet
+                    .members
+                    .as_ref()
+                    .map(|choices| self.render_member_choices(choices, branch, cx)),
             );
         Some(self.sheet_frame(
             if sheet.members.is_some() {
@@ -7804,6 +7806,7 @@ impl WorkspaceView {
                         .child(
                             div()
                                 .id("form-body")
+                                .debug_selector(|| "form-body".into())
                                 .flex_shrink(1.0)
                                 .min_h_0()
                                 .overflow_y_scroll()
