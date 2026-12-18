@@ -491,26 +491,45 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let operation = self.env.windows.borrow().update.operation();
+        // The task row's note is its members' shared description.
+        let note = self
+            .sidebar
+            .read(cx)
+            .model
+            .multi_repo_task(&task)
+            .and_then(|(_, row)| row.note.clone())
+            .unwrap_or_default();
         let work = cx.background_spawn({
             let (task, repo) = (task.clone(), repo.clone());
-            async move { chda_core::add_multi_repo_member(&task, &branch, &repo) }
+            async move { chda_core::add_multi_repo_member(&task, &branch, &repo, &note) }
         });
         cx.spawn_in(window, async move |this, cx| {
             let _operation = operation;
             let result = work.await;
             let _ = this.update_in(cx, |view, window, cx| {
                 match result {
-                    Ok(path) => {
-                        view.notify_repo(
-                            format!("Added {} to {}", repo.display(), task.display()),
-                            Severity::Success,
-                            &task,
-                            None,
-                        );
+                    Ok(added) => {
+                        let (message, severity) = if added.note_errors.is_empty() {
+                            (
+                                format!("Added {} to {}", repo.display(), task.display()),
+                                Severity::Success,
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "Added {} to {}, but its note: {}",
+                                    repo.display(),
+                                    task.display(),
+                                    added.note_errors.join("; ")
+                                ),
+                                Severity::Warning,
+                            )
+                        };
+                        view.notify_repo(message, severity, &task, None);
                         view.refresh_repo(repo.clone(), cx);
                         view.after_task_created(
                             task,
-                            vec![(repo, path)],
+                            added.members,
                             (false, None),
                             None,
                             window,

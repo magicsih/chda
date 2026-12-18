@@ -81,7 +81,7 @@ impl fmt::Display for MultiRepoError {
 
 impl std::error::Error for MultiRepoError {}
 
-/// What [`create_multi_repo_worktree`] made.
+/// What [`create_multi_repo_worktree`] or [`add_multi_repo_member`] made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreatedTask {
     /// `(repository, member worktree)` in the order given.
@@ -170,8 +170,14 @@ fn roll_back(task: &Path, branch: &str, created: &[(PathBuf, PathBuf, bool)]) {
 }
 
 /// Add `repo` to an existing multi-repo worktree: `branch` in its own
-/// folder inside `task`. Returns the member worktree.
-pub fn add_multi_repo_member(task: &Path, branch: &str, repo: &Path) -> io::Result<PathBuf> {
+/// folder inside `task`, with the task's `note` as its description when
+/// there is one, as creation does.
+pub fn add_multi_repo_member(
+    task: &Path,
+    branch: &str,
+    repo: &Path,
+    note: &str,
+) -> io::Result<CreatedTask> {
     if !task.is_dir() {
         return Err(io::Error::other(format!(
             "{} no longer exists",
@@ -180,7 +186,19 @@ pub fn add_multi_repo_member(task: &Path, branch: &str, repo: &Path) -> io::Resu
     }
     let path = member_path(task, repo);
     crate::create_worktree(repo, branch, &path, None)?;
-    Ok(path)
+    let mut note_errors = Vec::new();
+    if !note.trim().is_empty()
+        && let Err(e) = crate::set_note(repo, branch, note)
+    {
+        note_errors.push(format!(
+            "{}: {e}",
+            repo.file_name().unwrap_or_default().to_string_lossy()
+        ));
+    }
+    Ok(CreatedTask {
+        members: vec![(repo.to_path_buf(), path)],
+        note_errors,
+    })
 }
 
 /// Write `AGENTS.md` and `CLAUDE.md` into the task folder: which folders are
@@ -470,14 +488,29 @@ mod tests {
         repo(&api);
         repo(&web);
         let task = root.join("acme.worktrees/login");
-        create_multi_repo_worktree(&task, "login", std::slice::from_ref(&api), "").unwrap();
-        let path = add_multi_repo_member(&task, "login", &web).unwrap();
-        assert_eq!(path, task.join("web"));
+        create_multi_repo_worktree(&task, "login", std::slice::from_ref(&api), "Passkeys").unwrap();
+        // The task's note comes along, so the new branch reads like the others.
+        let added = add_multi_repo_member(&task, "login", &web, "Passkeys").unwrap();
+        let path = task.join("web");
+        assert_eq!(
+            added,
+            CreatedTask {
+                members: vec![(web.clone(), path.clone())],
+                note_errors: Vec::new(),
+            }
+        );
         assert_eq!(
             chda_git::current_branch(&path).unwrap().as_deref(),
             Some("login")
         );
-        assert!(add_multi_repo_member(&root.join("gone"), "login", &web).is_err());
+        assert_eq!(
+            chda_git::branch_descriptions(&web)
+                .unwrap()
+                .get("login")
+                .map(String::as_str),
+            Some("Passkeys")
+        );
+        assert!(add_multi_repo_member(&root.join("gone"), "login", &web, "").is_err());
         let _ = fs::remove_dir_all(&root);
     }
 
