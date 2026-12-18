@@ -170,8 +170,8 @@ fn roll_back(task: &Path, branch: &str, created: &[(PathBuf, PathBuf, bool)]) {
 }
 
 /// Add `repo` to an existing multi-repo worktree: `branch` in its own
-/// folder inside `task`, with the task's `note` as its description when
-/// there is one, as creation does.
+/// folder inside `task`. The task's `note` becomes the branch's
+/// description unless the branch already has one of its own.
 pub fn add_multi_repo_member(
     task: &Path,
     branch: &str,
@@ -185,9 +185,14 @@ pub fn add_multi_repo_member(
         )));
     }
     let path = member_path(task, repo);
+    let own_note = chda_git::branch_descriptions(repo)
+        .ok()
+        .and_then(|notes| notes.get(branch).cloned())
+        .is_some_and(|n| !n.trim().is_empty());
     crate::create_worktree(repo, branch, &path, None)?;
     let mut note_errors = Vec::new();
     if !note.trim().is_empty()
+        && !own_note
         && let Err(e) = crate::set_note(repo, branch, note)
     {
         note_errors.push(format!(
@@ -511,6 +516,20 @@ mod tests {
             Some("Passkeys")
         );
         assert!(add_multi_repo_member(&root.join("gone"), "login", &web, "").is_err());
+
+        // A branch that already has a note of its own keeps it.
+        let worker = root.join("acme/worker");
+        repo(&worker);
+        git(&worker, &["branch", "login"]);
+        crate::set_note(&worker, "login", "Worker's own note").unwrap();
+        add_multi_repo_member(&task, "login", &worker, "Passkeys").unwrap();
+        assert_eq!(
+            chda_git::branch_descriptions(&worker)
+                .unwrap()
+                .get("login")
+                .map(String::as_str),
+            Some("Worker's own note")
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
