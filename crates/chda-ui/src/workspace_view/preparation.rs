@@ -43,6 +43,9 @@ pub(crate) struct PreparationJob {
     finished: Arc<AtomicBool>,
     open: bool,
     agent: Option<AgentId>,
+    /// The multi-repo worktree this member belongs to: Open or Skip on the
+    /// last of its members opens that folder instead of the member.
+    pub task: Option<PathBuf>,
 }
 impl Drop for PreparationJob {
     fn drop(&mut self) {
@@ -92,13 +95,25 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+        // A multi-repo worktree's folder waits for every member inside it.
+        let task = self
+            .sidebar
+            .read(cx)
+            .model
+            .worktree_for_path(&cwd)
+            .filter(|(r, w)| r.is_multi_repo() && !w.is_main)
+            .and_then(|(_, w)| w.path.canonicalize().ok())
+            .filter(|task| *task == cwd);
         let pending = self
             .env
             .windows
             .borrow()
             .preparations
             .iter()
-            .find(|(root, owner)| cwd.starts_with(root) && owner.upgrade().is_some())
+            .find(|(root, owner)| {
+                (cwd.starts_with(root) || task.as_ref().is_some_and(|t| root.starts_with(t)))
+                    && owner.upgrade().is_some()
+            })
             .map(|(root, owner)| (root.clone(), owner.clone()));
         let Some((root, owner)) = pending else {
             return false;
@@ -353,20 +368,22 @@ impl WorkspaceView {
             return false;
         }
         let foreground = navigation == Some(self.env.windows.borrow().navigation);
-        self.begin_preparation(repo, path.clone(), plan, (open, agent), false, cx);
+        self.begin_preparation(repo, path.clone(), plan, (open, agent), false, None, cx);
         if foreground {
             self.show_preparation(path, window, cx);
         }
         cx.notify();
         true
     }
-    fn begin_preparation(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn begin_preparation(
         &mut self,
         repo: PathBuf,
         path: PathBuf,
         plan: PreparationPlan,
         launch: (bool, Option<AgentId>),
         retry: bool,
+        task: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
         let (open, agent) = launch;
@@ -392,6 +409,7 @@ impl WorkspaceView {
                 finished: Arc::new(AtomicBool::new(true)),
                 open,
                 agent,
+                task,
             },
         );
         self.publish_preparation_guard(&path, true, cx);
@@ -601,13 +619,14 @@ impl WorkspaceView {
             return;
         };
         let (repo, open, agent) = (job.repo.clone(), job.open, job.agent);
+        let task = job.task.clone();
         let plan = self
             .config
             .repo_preparation
             .get(&repo)
             .cloned()
             .unwrap_or_default();
-        self.begin_preparation(repo, path, plan, (open, agent), true, cx);
+        self.begin_preparation(repo, path, plan, (open, agent), true, task, cx);
         cx.notify();
     }
     fn open_prepared_worktree(&mut self, skip: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -629,6 +648,7 @@ impl WorkspaceView {
             return;
         }
         let agent = job.agent;
+        let task = job.task.clone();
         if !path.is_dir() {
             self.notify_error("The prepared worktree no longer exists".into());
             return;
@@ -636,6 +656,23 @@ impl WorkspaceView {
         self.preparation_open = None;
         self.preparation_jobs.remove(&path);
         self.publish_preparation_guard(&path, false, cx);
+        // A multi-repo worktree opens once every member was opened or skipped.
+        let path = match task {
+            Some(task) => {
+                let next = self
+                    .preparation_jobs
+                    .iter()
+                    .find(|(_, j)| j.task.as_ref() == Some(&task))
+                    .map(|(p, _)| p.clone());
+                if let Some(next) = next {
+                    self.show_preparation(next, window, cx);
+                    cx.notify();
+                    return;
+                }
+                task
+            }
+            None => path,
+        };
         // Opening the new worktree is PROJECT navigation by the user.
         self.expand_project(cx);
         match agent {
@@ -813,6 +850,30 @@ impl WorkspaceView {
                     .child("Copy files → setup commands → open your terminal or agent"),
             )
             .child(div().text_xs().child("Commands run without terminal input or captured output. Failure keeps the worktree and copied files for inspection."));
+        if let Some(task) = &job.task {
+            let waiting = self
+                .preparation_jobs
+                .values()
+                .filter(|j| j.task.as_ref() == Some(task) && j.path != job.path)
+                .count();
+            body = body.child(
+                div()
+                    .debug_selector(|| "preparation-task".into())
+                    .text_xs()
+                    .child(match waiting {
+                        0 => format!(
+                            "Part of the multi-repo worktree {}; it opens after this repository.",
+                            task.display()
+                        ),
+                        n => format!(
+                            "Part of the multi-repo worktree {}; it opens after this and {} more {}.",
+                            task.display(),
+                            n,
+                            if n == 1 { "repository" } else { "repositories" }
+                        ),
+                    }),
+            );
+        }
         if let Some(preview) = &job.preview {
             for file in &preview.files {
                 body = body.child(

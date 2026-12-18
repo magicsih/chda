@@ -168,6 +168,9 @@ pub struct WorktreeEntry {
     /// What the branch is for (`branch.<name>.description`); first line is
     /// the title.
     pub note: Option<String>,
+    /// A multi-repo worktree's member worktrees, in project order; empty for
+    /// every other row.
+    pub members: Vec<PathBuf>,
 }
 
 impl WorktreeEntry {
@@ -226,6 +229,21 @@ pub struct RepoEntry {
     pub folder: bool,
     /// Archived repository: hidden from the main Projects list and shown in the Archived section.
     pub archived: bool,
+    /// A multi-repo project: its member repositories. Its rows are the root
+    /// folder and one task folder per branch the members share.
+    pub members: Option<Vec<PathBuf>>,
+}
+
+impl RepoEntry {
+    /// A multi-repo project rather than a repository or plain folder.
+    pub fn is_multi_repo(&self) -> bool {
+        self.members.is_some()
+    }
+
+    /// A repository with git worktrees, branches and badges.
+    pub fn is_repository(&self) -> bool {
+        !self.folder && self.members.is_none()
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -415,7 +433,102 @@ impl Sidebar {
             .collect();
         entry.error = None;
         entry.folder = false;
+        entry.members = None;
         sort_worktrees(&mut entry.worktrees);
+    }
+
+    /// Show `root` as a multi-repo project of `members`: the root row, then
+    /// one row per task folder found in the members' worktree lists (see
+    /// [`Self::multi_repo_rows`]), keeping agent and session state.
+    pub fn set_multi_repo(
+        &mut self,
+        root: &Path,
+        members: Vec<PathBuf>,
+        task_path: impl Fn(&str) -> PathBuf,
+    ) {
+        let rows = self.multi_repo_rows(root, &members, task_path);
+        self.set_worktrees(root, rows);
+        if let Some(entry) = self.repo_mut(root) {
+            entry.members = Some(members);
+        }
+    }
+
+    /// The rows of a multi-repo project: its root folder, then each task
+    /// folder. A member worktree on branch `b` belongs to the task folder
+    /// `task_path(b)` when it sits there under its repository's folder name,
+    /// so tasks need no state of their own and follow changes made outside
+    /// chda.
+    pub fn multi_repo_rows(
+        &self,
+        root: &Path,
+        members: &[PathBuf],
+        task_path: impl Fn(&str) -> PathBuf,
+    ) -> Vec<WorktreeEntry> {
+        let mut rows = vec![WorktreeEntry {
+            path: root.to_path_buf(),
+            is_main: true,
+            ..Default::default()
+        }];
+        for member in members {
+            let Some(repo) = self
+                .repos
+                .iter()
+                .find(|r| &r.path == member && r.is_repository())
+            else {
+                continue;
+            };
+            let Some(name) = member.file_name() else {
+                continue;
+            };
+            for w in repo.worktrees.iter().filter(|w| !w.is_main) {
+                let Some(branch) = &w.branch else {
+                    continue;
+                };
+                let task = task_path(branch);
+                if w.path != task.join(name) {
+                    continue;
+                }
+                let index = match rows.iter().position(|r| r.path == task) {
+                    Some(i) => i,
+                    None => {
+                        rows.push(WorktreeEntry {
+                            path: task,
+                            branch: Some(branch.clone()),
+                            ..Default::default()
+                        });
+                        rows.len() - 1
+                    }
+                };
+                let row = &mut rows[index];
+                row.members.push(w.path.clone());
+                if row.note.is_none() {
+                    row.note = w.note.clone();
+                }
+            }
+        }
+        rows
+    }
+
+    /// Multi-repo projects that group the repository at `repo`.
+    pub fn projects_of_member(&self, repo: &Path) -> Vec<PathBuf> {
+        self.repos
+            .iter()
+            .filter(|r| {
+                r.members
+                    .as_ref()
+                    .is_some_and(|m| m.iter().any(|p| p == repo))
+            })
+            .map(|r| r.path.clone())
+            .collect()
+    }
+
+    /// The multi-repo worktree whose task folder is exactly `path`.
+    pub fn multi_repo_task(&self, path: &Path) -> Option<(&RepoEntry, &WorktreeEntry)> {
+        self.repos
+            .iter()
+            .filter(|r| r.is_multi_repo())
+            .flat_map(|r| r.worktrees.iter().map(move |w| (r, w)))
+            .find(|(_, w)| !w.is_main && w.path == path)
     }
 
     /// Show `path` as a plain folder: a single row for the folder itself,
@@ -459,7 +572,10 @@ impl Sidebar {
         repo: &Path,
         branch: &str,
     ) -> Option<(&RepoEntry, &WorktreeEntry)> {
-        let r = self.repos.iter().find(|r| r.path == repo && !r.folder)?;
+        let r = self
+            .repos
+            .iter()
+            .find(|r| r.path == repo && r.is_repository())?;
         let w = r
             .worktrees
             .iter()
@@ -1032,5 +1148,143 @@ mod tests {
             |_| false,
         );
         assert_eq!(restored, vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn multi_repo_rows_group_member_worktrees_by_task_folder() {
+        let task_path =
+            |b: &str| PathBuf::from(format!("/w/acme.worktrees/{}", b.replace('/', "-")));
+        let mut sb = Sidebar::new();
+        for repo in ["/w/acme", "/w/acme/api", "/w/acme/web", "/w/acme/worker"] {
+            sb.add_repo(repo.into());
+        }
+        let member = |path: &str, branch: &str, note: Option<&str>| WorktreeEntry {
+            note: note.map(str::to_owned),
+            ..wt(path, branch, false)
+        };
+        sb.set_worktrees(
+            Path::new("/w/acme/api"),
+            vec![
+                wt("/w/acme/api", "main", true),
+                member("/w/acme.worktrees/feat-login/api", "feat/login", None),
+                // A single-repository worktree of a member is not a task.
+                member("/w/acme/api.worktrees/solo", "solo", None),
+                // Same branch, but not in the task folder.
+                member("/elsewhere/web-pay", "pay", None),
+            ],
+        );
+        sb.set_worktrees(
+            Path::new("/w/acme/web"),
+            vec![
+                wt("/w/acme/web", "main", true),
+                member("/w/acme.worktrees/pay/web", "pay", Some("Payments")),
+                member(
+                    "/w/acme.worktrees/feat-login/web",
+                    "feat/login",
+                    Some("Login\nbody"),
+                ),
+            ],
+        );
+        let members: Vec<PathBuf> = ["/w/acme/api", "/w/acme/web", "/w/acme/worker"]
+            .map(PathBuf::from)
+            .to_vec();
+        sb.set_multi_repo(Path::new("/w/acme"), members.clone(), task_path);
+        let acme = sb
+            .repos
+            .iter()
+            .find(|r| r.path == Path::new("/w/acme"))
+            .unwrap();
+        assert!(acme.is_multi_repo() && !acme.is_repository());
+        assert_eq!(acme.members.as_deref(), Some(members.as_slice()));
+        let rows: Vec<(&str, Option<&str>, usize, Option<&str>)> = acme
+            .worktrees
+            .iter()
+            .map(|w| {
+                (
+                    w.path.to_str().unwrap(),
+                    w.branch.as_deref(),
+                    w.members.len(),
+                    w.note_title(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("/w/acme", None, 0, None),
+                (
+                    "/w/acme.worktrees/feat-login",
+                    Some("feat/login"),
+                    2,
+                    Some("Login")
+                ),
+                ("/w/acme.worktrees/pay", Some("pay"), 1, Some("Payments")),
+            ]
+        );
+        assert_eq!(
+            acme.worktrees[1].members,
+            vec![
+                PathBuf::from("/w/acme.worktrees/feat-login/api"),
+                PathBuf::from("/w/acme.worktrees/feat-login/web"),
+            ]
+        );
+        // Panes, sessions and agent events land on the longest match: the
+        // task folder, a member inside it, or the project root.
+        let owner = |cwd: &str| {
+            sb.worktree_for_path(Path::new(cwd))
+                .map(|(r, w)| (r.name.clone(), w.path.display().to_string()))
+        };
+        assert_eq!(
+            owner("/w/acme.worktrees/feat-login"),
+            Some(("acme".into(), "/w/acme.worktrees/feat-login".into()))
+        );
+        assert_eq!(
+            owner("/w/acme.worktrees/feat-login/api/src"),
+            Some(("api".into(), "/w/acme.worktrees/feat-login/api".into()))
+        );
+        assert_eq!(
+            owner("/w/acme/docs"),
+            Some(("acme".into(), "/w/acme".into()))
+        );
+        assert_eq!(
+            owner("/w/acme/api/src"),
+            Some(("api".into(), "/w/acme/api".into()))
+        );
+        assert_eq!(
+            owner("/w/acme/api.worktrees/solo"),
+            Some(("api".into(), "/w/acme/api.worktrees/solo".into()))
+        );
+        assert_eq!(
+            sb.multi_repo_task(Path::new("/w/acme.worktrees/pay"))
+                .map(|(r, _)| r.name.as_str()),
+            Some("acme")
+        );
+        assert!(sb.multi_repo_task(Path::new("/w/acme")).is_none());
+        assert_eq!(
+            sb.projects_of_member(Path::new("/w/acme/web")),
+            vec![PathBuf::from("/w/acme")]
+        );
+        assert!(sb.branch_worktree(Path::new("/w/acme"), "pay").is_none());
+        // Agent state survives a refresh; a member leaving the project drops
+        // its worktrees from the task, and a later plain refresh ends it.
+        sb.worktree_mut(Path::new("/w/acme.worktrees/feat-login"))
+            .unwrap()
+            .agents
+            .insert("claude".into(), AgentStatus::Working);
+        sb.set_multi_repo(
+            Path::new("/w/acme"),
+            vec![PathBuf::from("/w/acme/api")],
+            task_path,
+        );
+        let acme = sb
+            .repos
+            .iter()
+            .find(|r| r.path == Path::new("/w/acme"))
+            .unwrap();
+        assert_eq!(acme.worktrees.len(), 2);
+        assert_eq!(acme.worktrees[1].members.len(), 1);
+        assert_eq!(acme.worktrees[1].status(), AgentStatus::Working);
+        sb.set_folder(Path::new("/w/acme"));
+        assert!(!sb.repos.iter().any(|r| r.is_multi_repo()));
     }
 }

@@ -11,6 +11,7 @@ mod graph;
 pub mod handoff;
 pub use graph::*;
 mod identicon;
+mod multi_repo;
 mod names;
 pub mod notifications;
 mod pane_run;
@@ -33,6 +34,7 @@ mod workspace;
 
 pub use cleanup::*;
 pub use forge::{Forge, ForgeClis, Forges, RemoteRepo, login_hint, repo_remote};
+pub use multi_repo::*;
 pub use names::random_branch_name;
 pub use refresh::*;
 pub use restore::*;

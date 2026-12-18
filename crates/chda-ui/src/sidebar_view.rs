@@ -997,6 +997,27 @@ impl SidebarView {
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(repo.name.clone()),
             )
+            .when_some(repo.members.as_ref(), |d, members| {
+                let names: Vec<String> = members
+                    .iter()
+                    .map(|m| m.file_name().unwrap_or_default().to_string_lossy().into_owned())
+                    .collect();
+                d.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("repo-members:{}", repo.path.display()).into(),
+                        ))
+                        .debug_selector(move || format!("repo-members-{index}"))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(fg.opacity(0.55))
+                        .tooltip(crate::tooltip::text(format!(
+                            "Multi-repo project: each worktree is one folder with the same branch in {}.",
+                            names.join(", ")
+                        )))
+                        .child(plural(members.len(), "repo", "repos")),
+                )
+            })
             .when(!repo.folder, |d| {
                 d.child(
                     div()
@@ -1060,7 +1081,7 @@ impl SidebarView {
         }
         if !collapsed {
             for wt in &repo.worktrees {
-                col = col.child(self.render_worktree(wt, repo.folder, cx));
+                col = col.child(self.render_worktree(wt, repo, cx));
             }
         }
         col.into_any_element()
@@ -1236,7 +1257,7 @@ impl SidebarView {
     fn render_worktree(
         &self,
         wt: &WorktreeEntry,
-        folder: bool,
+        repo: &RepoEntry,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let fg = self.fg;
@@ -1244,7 +1265,8 @@ impl SidebarView {
         let expanded = self.expanded.contains(&wt.path);
         let (dot, child_ring, status_tip) = self.status_dot(wt);
         let name = match &wt.branch {
-            _ if folder => "(no git)".to_owned(),
+            _ if repo.folder => "(no git)".to_owned(),
+            _ if repo.is_multi_repo() && wt.is_main => "(project folder)".to_owned(),
             Some(branch) => branch.clone(),
             None => "(detached)".to_owned(),
         };
@@ -1618,6 +1640,9 @@ impl SidebarView {
             row.into_any_element()
         };
         let mut col = div().flex().flex_col().child(row);
+        if repo.is_multi_repo() && !wt.is_main {
+            col = col.child(self.render_member_chips(wt, cx));
+        }
         if let Some(err) = &wt.error {
             col = col.child(
                 div()
@@ -1656,6 +1681,149 @@ impl SidebarView {
             }
         }
         col.into_any_element()
+    }
+}
+
+impl SidebarView {
+    /// The repositories of a multi-repo worktree under its row: each one's
+    /// agent status and git state, opened or acted on like its own row.
+    fn render_member_chips(&self, task: &WorktreeEntry, cx: &mut Context<Self>) -> AnyElement {
+        let (fg, bg) = (self.fg, self.bg);
+        let chips = task.members.iter().map(|member| {
+            let name = member
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let entry = self
+                .model
+                .worktree_for_path(member)
+                .map(|(_, w)| w)
+                .filter(|w| w.path == *member);
+            let mut chip = div()
+                .id(ElementId::Name(
+                    format!("member:{}", member.display()).into(),
+                ))
+                .debug_selector({
+                    let m = member.clone();
+                    move || format!("member:{}", m.display())
+                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(fg.opacity(0.18))
+                .text_xs()
+                .cursor_pointer()
+                .hover(|s| s.bg(fg.opacity(0.1)))
+                .when(self.selected.as_ref() == Some(member), |d| {
+                    d.bg(fg.opacity(SELECTED_ROW))
+                })
+                .on_click({
+                    let member = member.clone();
+                    cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        if matches!(event, ClickEvent::Mouse(e) if e.up.button != MouseButton::Left)
+                        {
+                            return;
+                        }
+                        this.select_row(Some(member.clone()), cx);
+                        if event.click_count() == 1 {
+                            cx.emit(SidebarEvent::OpenWorktree(member.clone()));
+                        }
+                    })
+                })
+                .on_mouse_down(MouseButton::Right, {
+                    let member = member.clone();
+                    cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(SidebarEvent::WorktreeMenu(member.clone(), e.position));
+                    })
+                });
+            let mut tip = vec![format!("{name}: {}", member.display())];
+            if let Some(w) = entry {
+                let (dot, ring, status) = self.status_dot(w);
+                if dot.is_some() || ring.is_some() {
+                    chip = chip.child(status_icon(dot, ring, fg, bg));
+                    tip.push(status);
+                }
+                chip = chip.child(name.clone());
+                let b = w.badges;
+                if b.dirty_count() > 0 {
+                    let color = if b.conflicted > 0 {
+                        gpui::rgb(0xf38ba8).into()
+                    } else {
+                        gpui::rgb(0xf9e2af).into()
+                    };
+                    chip = chip.child(
+                        div()
+                            .text_color(sidebar_mark_color(color, fg, bg, 3.0))
+                            .child(format!("\u{25cf}{}", b.dirty_count())),
+                    );
+                    tip.push(dirty_tooltip(&b));
+                }
+                if let Some(a) = b.ahead.filter(|a| *a > 0) {
+                    chip = chip.child(format!("\u{2191}{a}"));
+                    tip.push(format!("{} not pushed.", plural(a, "commit", "commits")));
+                }
+                if let Some(pr) = &w.pr {
+                    let (icon, color) = pr_badge(pr, bg);
+                    chip = chip.child(
+                        div()
+                            .text_color(color)
+                            .child(format!("{}{icon}", pr_reference(pr).1)),
+                    );
+                    tip.push(pr_tooltip(pr));
+                }
+                if w.is_merged() {
+                    let color = sidebar_mark_color(gpui::rgb(0xa6e3a1).into(), fg, bg, 3.0);
+                    chip = chip.child(vector_icon(Icon::Merged, color));
+                    tip.push("Merged into the default branch.".into());
+                }
+                if let Some(busy) = &w.busy {
+                    chip = chip.child(vector_icon(
+                        if busy == "deleting" {
+                            Icon::Trash
+                        } else {
+                            Icon::Busy
+                        },
+                        fg.opacity(0.6),
+                    ));
+                    tip.push(busy_tooltip(busy));
+                }
+                if !w.panes.is_empty() {
+                    chip = chip.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_0p5()
+                            .text_color(fg.opacity(0.6))
+                            .child(vector_icon(Icon::Panes, fg.opacity(0.6)))
+                            .child(w.panes.len().to_string()),
+                    );
+                }
+            } else {
+                chip = chip.opacity(0.55).child(name.clone());
+                tip.push("Not listed yet.".into());
+            }
+            chip.tooltip(crate::tooltip::text(tip.join("\n")))
+        });
+        div()
+            .id(ElementId::Name(
+                format!("members:{}", task.path.display()).into(),
+            ))
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1()
+            .pl_8()
+            .pr_2()
+            .pb_1()
+            .children(chips)
+            .into_any_element()
     }
 }
 

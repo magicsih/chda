@@ -280,6 +280,24 @@ gitea.com and codeberg.org map to their forge; other hosts go to the first
 CLI logged in to them. Logins are checked per host and cached for five
 minutes; a host no CLI is logged in to gets a hint on its repository row.
 
+A multi-repo project ([ADR 0025](decisions/0025-multi-repo-task-folders.md))
+is a registered folder with a `[multi-repo-projects]` entry naming member
+repositories, which stay registered and listed on their own. It has no git of
+its own: `refresh_repo` on it calls `Sidebar::set_multi_repo`, which derives
+its rows from the members' already listed worktrees (the folder itself, then
+one row per task folder `config.worktree_path(root, branch)` holding a member
+worktree at `<task>/<member folder>`), and every member refresh re-derives the
+projects that include it. Task rows carry their member worktree paths in
+`WorktreeEntry::members`; the sidebar draws them as chips that open and act on
+the member's own row. `chda-core::multi_repo` creates the branch in each
+member inside the task folder and rolls back what that run made on failure,
+writes `AGENTS.md` and a `CLAUDE.md` that imports it while their first line
+is chda's marker, adds a member, and removes the folder after deletion only
+when nothing but chda's files is left. Member preparation jobs carry the task
+folder; `require_preparation` also blocks the task folder while a member
+inside it prepares, and the last Open or Skip opens the task folder. Pull
+request badges skip the project; its members keep theirs.
+
 ## Terminal text contrast
 
 A running TUI can cache its prompt background at startup while using the

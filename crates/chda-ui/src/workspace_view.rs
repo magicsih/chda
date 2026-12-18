@@ -26,6 +26,7 @@ mod commands;
 mod coordination;
 mod identicon;
 mod moves;
+pub(crate) mod multi_repo;
 pub(crate) use moves::PaneDestination;
 mod notifications;
 pub(crate) mod preparation;
@@ -144,6 +145,7 @@ fn clamp_sidebar(width: f32, window_width: f32) -> f32 {
 /// Answers when an added folder is not a git repository.
 const INIT_GIT: &str = "Initialize git";
 const ADD_AS_FOLDER: &str = "Add as folder";
+const ADD_AS_MULTI_REPO: &str = "Add as multi-repo project";
 /// How often to see whether the daily release check is due.
 const RELEASE_CHECK: Duration = Duration::from_secs(60 * 60);
 /// How long terminal activity waits before it is saved for the next launch.
@@ -234,6 +236,29 @@ pub(crate) enum MenuAction {
     },
     /// Pick an existing branch to check out as a new worktree.
     PickBranch(PathBuf),
+    /// Choose the repositories of a multi-repo project, or make a plain
+    /// folder one.
+    EditMembers(PathBuf),
+    /// Make a multi-repo project a plain folder again.
+    ForgetMultiRepo(PathBuf),
+    /// Offer the members a task folder does not hold yet.
+    PickTaskMember {
+        task: PathBuf,
+        branch: String,
+    },
+    /// Create the task's branch in one more member, inside its folder.
+    AddTaskMember {
+        task: PathBuf,
+        branch: String,
+        repo: PathBuf,
+    },
+    /// Delete every member worktree and branch of a task folder; `force`
+    /// after the confirmation.
+    DeleteTask {
+        root: PathBuf,
+        task: PathBuf,
+        force: bool,
+    },
     RemoveRepo(PathBuf),
     ArchiveRepo(PathBuf),
     UnarchiveRepo(PathBuf),
@@ -291,6 +316,8 @@ struct NewWorktreeSheet {
     input: Entity<TextInput>,
     /// Optional note: what the branch is for.
     note: Entity<TextInput>,
+    /// A multi-repo project's repositories to create the branch in.
+    members: Option<Vec<multi_repo::MemberChoice>>,
     busy: bool,
     _subs: [Subscription; 2],
     error: Option<String>,
@@ -329,6 +356,9 @@ pub struct WorkspaceView {
     session_cache: Arc<Mutex<SessionCache>>,
     refreshing: HashSet<PathBuf>,
     refresh_again: HashSet<PathBuf>,
+    /// Task folders whose guidance files wait for the task to stop being
+    /// busy (deleting) before they are rewritten.
+    stale_guidance: HashSet<PathBuf>,
     watcher: Option<RepoWatcher>,
     watch_events: Option<mpsc::Receiver<PathBuf>>,
     pub(crate) context_menu: Option<ContextMenu>,
@@ -344,6 +374,7 @@ pub struct WorkspaceView {
     sheet: Option<NewWorktreeSheet>,
     launch_sheet: Option<agent_launch::LaunchSheet>,
     note_sheet: Option<NoteSheet>,
+    pub(crate) members_sheet: Option<multi_repo::MembersSheet>,
     preparation_editor: Option<preparation::PreparationEditor>,
     preparation_open: Option<PathBuf>,
     pub(crate) preparation_jobs: HashMap<PathBuf, preparation::PreparationJob>,
@@ -525,6 +556,7 @@ impl WorkspaceView {
             )),
             refreshing: HashSet::new(),
             refresh_again: HashSet::new(),
+            stale_guidance: HashSet::new(),
             watcher,
             watch_events,
             context_menu: None,
@@ -536,6 +568,7 @@ impl WorkspaceView {
             sheet: None,
             launch_sheet: None,
             note_sheet: None,
+            members_sheet: None,
             preparation_editor: None,
             preparation_open: None,
             preparation_jobs: HashMap::new(),
@@ -653,7 +686,8 @@ impl WorkspaceView {
         // Command shortcuts are app-wide; entries that cannot run are
         // reported once, as a config reload would.
         this.apply_command_keys(cx);
-        let problems = this.user_commands().1;
+        let mut problems = this.user_commands().1;
+        problems.extend(this.config.multi_repo_problems());
         if !problems.is_empty() {
             let problem = problems.join(" ");
             this.notify_error(problem.clone());
@@ -856,6 +890,7 @@ impl WorkspaceView {
                         self.apply_command_keys(cx);
                     }
                     problems.extend(self.user_commands().1);
+                    problems.extend(self.config.multi_repo_problems());
                 }
                 Err(e) => problems.push(format!(
                     "{}: {e}. Kept the previous values.",
@@ -975,7 +1010,21 @@ impl WorkspaceView {
         }
         let sidebar_was_visible = self.sidebar_visible;
         self.sidebar_visible = config.sidebar_visible;
+        let regrouped: Vec<PathBuf> = config
+            .multi_repo_projects
+            .keys()
+            .chain(self.config.multi_repo_projects.keys())
+            .filter(|root| {
+                config.multi_repo_projects.get(*root) != self.config.multi_repo_projects.get(*root)
+                    && config.repos.contains(root)
+                    && !added.contains(root)
+            })
+            .cloned()
+            .collect();
         self.config = config;
+        for root in regrouped {
+            self.refresh_repo(root, cx);
+        }
         cx.set_reduce_motion(self.config.reduce_motion || self.env.system.reduce_motion());
         for repo in added {
             self.sidebar.update(cx, |s, _| {
@@ -1210,6 +1259,15 @@ impl WorkspaceView {
                 let Some(repo) = self.repo_for_request(&cwd, cx) else {
                     return Reply::err(format!("{} is not in a git repository", cwd.display()));
                 };
+                if self.config.multi_repo_projects.contains_key(&repo) {
+                    return Reply::err(format!(
+                        "{} is in the multi-repo project {}. Create a worktree for all of its \
+                         repositories with New worktree... on the project in chda, or pass the \
+                         path of one of its repositories as cwd",
+                        cwd.display(),
+                        repo.display()
+                    ));
+                }
                 let branch = branch.unwrap_or_else(|| {
                     chda_core::new_branch_name(&repo, |b| self.config.worktree_path(&repo, b))
                 });
@@ -2180,6 +2238,12 @@ impl WorkspaceView {
     /// One refresh per repository at a time; a request during a refresh
     /// queues exactly one more.
     pub(crate) fn refresh_repo(&mut self, repo: PathBuf, cx: &mut Context<Self>) {
+        // A multi-repo project has no git of its own: its rows come from its
+        // members' lists.
+        if self.config.multi_repo_projects.contains_key(&repo) {
+            self.refresh_multi_repo(repo, cx);
+            return;
+        }
         if self.refreshing.contains(&repo) {
             self.refresh_again.insert(repo);
             return;
@@ -2203,6 +2267,12 @@ impl WorkspaceView {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
                 view.refreshing.remove(&repo);
+                // Made a multi-repo project while this listing ran.
+                if view.config.multi_repo_projects.contains_key(&repo) {
+                    view.refresh_again.remove(&repo);
+                    view.refresh_multi_repo(repo, cx);
+                    return;
+                }
                 let before = view.worktree_paths(cx);
                 if matches!(result, Ok(Listing::Repository(_))) {
                     // A plain folder that became a repository has nothing
@@ -2223,6 +2293,7 @@ impl WorkspaceView {
                     }
                     cx.notify();
                 });
+                view.refresh_projects_of(&repo, cx);
                 view.sync_panes(cx);
                 view.sync_preparation_busy(cx);
                 // New worktrees can have sessions the last index skipped.
@@ -2254,6 +2325,7 @@ impl WorkspaceView {
             .model
             .repos
             .iter()
+            .filter(|r| !r.is_multi_repo())
             .filter(|r| {
                 force
                     || self
@@ -3294,7 +3366,8 @@ impl WorkspaceView {
         };
         let branch = worktree.branch.as_deref().unwrap_or("detached HEAD");
         let task = worktree.note_title().unwrap_or(branch);
-        let title = if repo.folder {
+        // A multi-repo project's own folder has no branch.
+        let title = if repo.folder || (repo.is_multi_repo() && worktree.is_main) {
             repo.name.clone()
         } else {
             format!("{} - {task}", repo.name)
@@ -3847,6 +3920,7 @@ impl WorkspaceView {
         }
         if self.sheet.take().is_some()
             || self.note_sheet.take().is_some()
+            || self.members_sheet.take().is_some()
             || self.context_menu.take().is_some()
         {
             self.restore_focus(window, cx);
@@ -4333,24 +4407,49 @@ impl WorkspaceView {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.to_string_lossy().into_owned());
         let operation = self.env.windows.borrow().update.operation();
+        // A folder of repositories, as in a multi-repo or microservice
+        // checkout, is offered as one project first.
+        let children = chda_core::child_repositories(&path);
+        let (detail, buttons): (String, &[&str]) = if children.len() >= 2 {
+            (
+                format!(
+                    "It holds {} repositories: {}. Add it as a multi-repo project to \
+                     create one worktree folder with a branch in each, initialize git, \
+                     or add it as a plain folder.",
+                    children.len(),
+                    children
+                        .iter()
+                        .map(|c| c.file_name().unwrap_or_default().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                &[ADD_AS_MULTI_REPO, INIT_GIT, ADD_AS_FOLDER, "Cancel"],
+            )
+        } else {
+            (
+                "Initialize git to get worktrees, branches and badges, \
+                 or add it as a plain folder."
+                    .into(),
+                &[INIT_GIT, ADD_AS_FOLDER, "Cancel"],
+            )
+        };
         let answer = window.prompt(
             PromptLevel::Info,
             &format!("{name} is not a git repository."),
-            Some(
-                "Initialize git to get worktrees, branches and badges, \
-                 or add it as a plain folder.",
-            ),
-            &[INIT_GIT, ADD_AS_FOLDER, "Cancel"],
+            Some(&detail),
+            buttons,
             cx,
         );
+        let buttons: Vec<&'static str> = buttons.to_vec();
         cx.spawn(async move |this, cx| {
             let _operation = operation;
             let Ok(choice) = answer.await else {
                 return;
             };
-            let _ = this.update(cx, |view, cx| match choice {
-                0 => view.init_git_in_section(path, section, cx),
-                1 => {
+            let _ = this.update(cx, |view, cx| match buttons.get(choice).copied() {
+                Some(ADD_AS_MULTI_REPO) => view.register_multi_repo(path, children, section, cx),
+                Some(INIT_GIT) => view.init_git_in_section(path, section, cx),
+                Some(ADD_AS_FOLDER) => {
                     view.add_to_sidebar(path.clone(), cx);
                     if let Some(section) = section {
                         view.assign_repo_section(&path, section.as_deref(), false, cx);
@@ -4533,6 +4632,18 @@ impl WorkspaceView {
                     );
                     return;
                 }
+                if self
+                    .sidebar
+                    .read(cx)
+                    .model
+                    .repos
+                    .iter()
+                    .any(|r| r.path == repo && r.is_multi_repo())
+                {
+                    let items = self.multi_repo_row_items(&repo, &entry);
+                    self.open_context_menu(ContextMenu { position, items }, cx);
+                    return;
+                }
                 let mut items = vec![(
                     "Open terminal".to_owned(),
                     MenuAction::OpenTerminal(path.clone()),
@@ -4645,11 +4756,45 @@ impl WorkspaceView {
                 } else {
                     "Archive project"
                 };
+                if self.config.multi_repo_projects.contains_key(&repo) {
+                    self.open_context_menu(
+                        ContextMenu {
+                            position,
+                            items: vec![
+                                (
+                                    "New worktree...".into(),
+                                    MenuAction::NewWorktree(repo.clone()),
+                                ),
+                                (
+                                    "Edit repositories...".into(),
+                                    MenuAction::EditMembers(repo.clone()),
+                                ),
+                                ("Refresh".into(), MenuAction::RefreshRepo(repo.clone())),
+                                (
+                                    "Move to section…".into(),
+                                    MenuAction::PickRepoSection(repo.clone()),
+                                ),
+                                (
+                                    "Use as plain folder".into(),
+                                    MenuAction::ForgetMultiRepo(repo.clone()),
+                                ),
+                                (archive_label.into(), MenuAction::ArchiveRepo(repo.clone())),
+                                ("Remove from sidebar".into(), MenuAction::RemoveRepo(repo)),
+                            ],
+                        },
+                        cx,
+                    );
+                    return;
+                }
                 if is_folder {
                     self.open_context_menu(
                         ContextMenu {
                             position,
                             items: vec![
+                                (
+                                    "Use as multi-repo project…".into(),
+                                    MenuAction::EditMembers(repo.clone()),
+                                ),
                                 (INIT_GIT.into(), MenuAction::InitGit(repo.clone())),
                                 ("Refresh".into(), MenuAction::RefreshRepo(repo.clone())),
                                 (
@@ -5431,6 +5576,17 @@ impl WorkspaceView {
         }
         self.context_menu = None;
         match action {
+            MenuAction::EditMembers(root) => self.open_members_sheet(root, window, cx),
+            MenuAction::ForgetMultiRepo(root) => self.forget_multi_repo(&root, cx),
+            MenuAction::PickTaskMember { task, branch } => {
+                self.pick_task_member(task, branch, window, cx)
+            }
+            MenuAction::AddTaskMember { task, branch, repo } => {
+                self.add_task_member(task, branch, repo, window, cx)
+            }
+            MenuAction::DeleteTask { root, task, force } => {
+                self.delete_task(root, task, force, window, cx)
+            }
             MenuAction::EditProjectSection(id) => {
                 self.expand_project(cx);
                 self.sidebar
@@ -5880,8 +6036,20 @@ impl WorkspaceView {
                 self.config.repos.retain(|r| *r != repo);
                 self.config.repo_sections.remove(&repo);
                 self.config.archived_repos.retain(|r| *r != repo);
+                // A removed member leaves its projects; a removed root ends one.
+                self.config.multi_repo_projects.remove(&repo);
+                let mut grouped = Vec::new();
+                for (root, project) in &mut self.config.multi_repo_projects {
+                    if project.repos.contains(&repo) {
+                        project.repos.retain(|r| *r != repo);
+                        grouped.push(root.clone());
+                    }
+                }
                 self.sync_project_sections(cx);
                 self.save_config();
+                for root in grouped {
+                    self.refresh_multi_repo(root, cx);
+                }
             }
             MenuAction::ArchiveRepo(repo) => {
                 self.config.archive_repo(repo);
@@ -5968,7 +6136,15 @@ impl WorkspaceView {
             cx.notify();
             return;
         }
-        let suggestion = chda_core::new_branch_name(&repo, |b| self.config.worktree_path(&repo, b));
+        let members = self
+            .config
+            .multi_repo_projects
+            .contains_key(&repo)
+            .then(|| self.member_choices(&repo));
+        let suggestion = match &members {
+            Some(choices) => self.task_branch_suggestion(&repo, choices),
+            None => chda_core::new_branch_name(&repo, |b| self.config.worktree_path(&repo, b)),
+        };
         let bg = hsla(self.settings.colors.background.unwrap_or_default());
         let fg = hsla(self.settings.colors.foreground.unwrap_or_default());
         let input = cx.new(|cx| TextInput::new("branch name", fg, blend(bg, fg, 0.12), cx));
@@ -6011,6 +6187,7 @@ impl WorkspaceView {
             suggestion,
             input,
             note,
+            members,
             busy: false,
             _subs: subs,
             error: None,
@@ -6088,6 +6265,23 @@ impl WorkspaceView {
         let Some(sheet) = &mut self.note_sheet else {
             return;
         };
+        // A multi-repo worktree's note is each member branch's note.
+        if self.config.multi_repo_projects.contains_key(&sheet.repo) {
+            let (repo, branch) = (sheet.repo.clone(), sheet.branch.clone());
+            match self.save_task_note(&repo, &branch, &text, cx) {
+                Ok(()) => {
+                    self.note_sheet = None;
+                    self.restore_focus(window, cx);
+                }
+                Err(e) => {
+                    if let Some(sheet) = &mut self.note_sheet {
+                        sheet.error = Some(e);
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
         match chda_core::set_note(&sheet.repo, &sheet.branch, &text) {
             Ok(()) => {
                 let (repo, branch) = (sheet.repo.clone(), sheet.branch.clone());
@@ -6119,6 +6313,13 @@ impl WorkspaceView {
     #[cfg(test)]
     pub(crate) fn sheet_error(&self) -> Option<&str> {
         self.sheet.as_ref()?.error.as_deref()
+    }
+
+    /// The new worktree sheet's repository choices: name and whether checked.
+    #[cfg(test)]
+    pub(crate) fn sheet_members(&self) -> Option<Vec<(String, bool)>> {
+        let choices = self.sheet.as_ref()?.members.as_ref()?;
+        Some(choices.iter().map(|c| (c.name(), c.selected)).collect())
     }
 
     fn new_worktree_action(
@@ -6155,6 +6356,10 @@ impl WorkspaceView {
             return;
         };
         if sheet.busy {
+            return;
+        }
+        if sheet.members.is_some() {
+            self.create_task(window, cx);
             return;
         }
         sheet.busy = true;
@@ -6389,9 +6594,9 @@ impl WorkspaceView {
             }
             for wt in &repo.worktrees {
                 // Where the item acts: `repo/branch`, or a folder's name.
-                let place = match (&wt.branch, repo.folder) {
-                    (_, true) => repo.name.clone(),
-                    (Some(branch), false) => format!("{}/{branch}", repo.name),
+                let place = match (&wt.branch, repo.folder || repo.is_multi_repo()) {
+                    (Some(branch), _) => format!("{}/{branch}", repo.name),
+                    (None, true) => repo.name.clone(),
                     (None, false) => format!("{}/(detached)", repo.name),
                 };
                 items.push(PaletteItem {
@@ -6899,6 +7104,7 @@ impl WorkspaceView {
         if self.sheet.take().is_some()
             || self.launch_sheet.take().is_some()
             || self.note_sheet.take().is_some()
+            || self.members_sheet.take().is_some()
             || self.palette.take().is_some()
             || self.context_menu.take().is_some()
         {
@@ -7338,21 +7544,38 @@ impl WorkspaceView {
         let fg = hsla(self.settings.colors.foreground.unwrap_or_default());
         let typed = sheet.input.read(cx).text().trim();
         let branch = if typed.is_empty() {
-            &sheet.suggestion
+            sheet.suggestion.clone()
         } else {
-            typed
+            typed.to_owned()
         };
+        let branch = branch.as_str();
         let path = self.config.worktree_path(&sheet.repo, branch);
         let repo_name = sheet.repo.file_name().unwrap_or_default().to_string_lossy();
+        // A multi-repo project: one folder holding each chosen repository.
+        let destination = match &sheet.members {
+            Some(choices) => {
+                let names: Vec<String> = choices
+                    .iter()
+                    .filter(|c| c.selected)
+                    .map(|c| c.name())
+                    .collect();
+                format!("{}/{{{}}}", path.display(), names.join(", "))
+            }
+            None => path.display().to_string(),
+        };
+        let context = match &sheet.members {
+            Some(_) => format!("{repo_name}  ·  one branch in each checked repository"),
+            None => format!(
+                "{repo_name}  ·  from {}",
+                sheet.base.as_deref().unwrap_or("HEAD")
+            ),
+        };
         let body = div()
             .flex()
             .flex_col()
             .gap_3()
             .on_key_down(cx.listener(Self::sheet_tab))
-            .child(div().text_sm().text_color(fg.opacity(0.65)).child(format!(
-                "{repo_name}  ·  from {}",
-                sheet.base.as_deref().unwrap_or("HEAD")
-            )))
+            .child(div().text_sm().text_color(fg.opacity(0.65)).child(context))
             .child(
                 div()
                     .flex()
@@ -7389,6 +7612,12 @@ impl WorkspaceView {
                     .child("Note · optional")
                     .child(div().min_h(px(72.0)).child(sheet.note.clone())),
             )
+            .children(
+                sheet
+                    .members
+                    .as_ref()
+                    .map(|choices| self.render_member_choices(choices, branch, cx)),
+            )
             .child(
                 div()
                     .p_2()
@@ -7405,13 +7634,18 @@ impl WorkspaceView {
                     )
                     .child(
                         div()
+                            .debug_selector(|| "sheet-destination".into())
                             .text_sm()
-                            .child(path.display().to_string().replace('/', "/\u{200b}")),
+                            .child(destination.replace('/', "/\u{200b}")),
                     ),
             )
             .child(self.form_actions(false, sheet.busy, cx));
         Some(self.sheet_frame(
-            "New worktree".into(),
+            if sheet.members.is_some() {
+                "New multi-repo worktree".into()
+            } else {
+                "New worktree".into()
+            },
             body,
             None,
             "↵ Create   ·   Esc Cancel   ·   Tab Next field   ·   Shift ↵ New line",
@@ -7944,6 +8178,7 @@ impl Render for WorkspaceView {
             .children(self.render_sheet(cx))
             .children(self.render_agent_launch(cx))
             .children(self.render_note_sheet(cx))
+            .children(self.render_members_sheet(cx))
             .children(self.render_preparation(cx))
             .children(self.render_confirm(cx))
             .children(self.render_floating())
@@ -7972,7 +8207,7 @@ fn worktree_json(repo: &chda_core::RepoEntry, w: &chda_core::WorktreeEntry) -> s
         .iter()
         .map(|(id, status)| (id.clone(), format!("{status:?}").to_lowercase().into()))
         .collect();
-    serde_json::json!({
+    let mut json = serde_json::json!({
         "repo": repo.path,
         "branch": w.branch,
         "path": w.path,
@@ -7984,5 +8219,10 @@ fn worktree_json(repo: &chda_core::RepoEntry, w: &chda_core::WorktreeEntry) -> s
         "merged": w.is_merged(),
         "pull_request": pr,
         "agents": agents,
-    })
+    });
+    // A multi-repo worktree lists the member worktrees inside its folder.
+    if repo.is_multi_repo() {
+        json["members"] = serde_json::json!(w.members);
+    }
+    json
 }
