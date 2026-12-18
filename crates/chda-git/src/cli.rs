@@ -47,17 +47,7 @@ fn check(cwd: &Path, args: &[&str]) -> io::Result<()> {
 /// `git worktree add`. Creates `branch` from `base` (default: HEAD) unless it
 /// already exists, in which case it is checked out.
 pub fn add_worktree(repo: &Path, branch: &str, path: &Path, base: Option<&str>) -> io::Result<()> {
-    let exists = run(
-        repo,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ],
-    )?
-    .status
-    .success();
+    let exists = has_local_branch(repo, branch)?;
     let path = path.to_string_lossy();
     if exists {
         check(repo, &["worktree", "add", &path, branch])
@@ -365,7 +355,7 @@ pub fn resolve(repo: &Path, refs: &[&str]) -> io::Result<Vec<Option<String>>> {
 pub fn branches_merged_into(repo: &Path, base: &str) -> io::Result<Vec<String>> {
     let out = run(
         repo,
-        &["branch", "--format=%(refname:short)", "--merged", base],
+        &["branch", "--format=%(refname:lstrip=2)", "--merged", base],
     )?;
     if !out.status.success() {
         return Err(io::Error::other(
@@ -379,9 +369,27 @@ pub fn branches_merged_into(repo: &Path, base: &str) -> io::Result<Vec<String>> 
         .collect())
 }
 
+/// Whether `refs/heads/<branch>` resolves in `repo`: the same test
+/// `git worktree add` uses to check out an existing branch rather than
+/// create one.
+pub fn has_local_branch(repo: &Path, branch: &str) -> io::Result<bool> {
+    Ok(run(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )?
+    .status
+    .success())
+}
+
 /// All local branch names.
 pub fn local_branches(repo: &Path) -> io::Result<Vec<String>> {
-    let out = run(repo, &["branch", "--format=%(refname:short)"])?;
+    // `short` would print `heads/x` when a tag is also named `x`.
+    let out = run(repo, &["branch", "--format=%(refname:lstrip=2)"])?;
     if !out.status.success() {
         return Err(io::Error::other(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
@@ -638,11 +646,15 @@ mod tests {
         let wt2 = repo.root.join("repo.worktrees").join("ahead");
         add_worktree(&repo.path, "ahead", &wt2, None).unwrap();
         repo.commit_file(&wt2, "z.txt", "z\n");
+        // A tag of the same name must not change how the branch is listed.
+        TempRepo::git(&repo.path, &["tag", "done"]);
         assert!(
             local_branches(&repo.path)
                 .unwrap()
                 .contains(&"done".to_string())
         );
+        assert!(has_local_branch(&repo.path, "done").unwrap());
+        assert!(!has_local_branch(&repo.path, "absent").unwrap());
         let merged = branches_merged_into(&repo.path, "main").unwrap();
         assert!(merged.contains(&"done".to_string()));
         assert!(!merged.contains(&"ahead".to_string()));

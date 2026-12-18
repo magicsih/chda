@@ -20,6 +20,16 @@ pub const GUIDANCE_MARKER: &str =
 /// other agents that read it, `CLAUDE.md` importing it for Claude Code.
 pub const GUIDANCE_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
+/// Files the system leaves in a folder the user only looked at; they do not
+/// keep a task folder from being removed.
+const FOLDER_LITTER: [&str; 1] = [".DS_Store"];
+
+fn is_litter(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| FOLDER_LITTER.iter().any(|l| n == *l))
+        && path.symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
 /// The folder of `repo`'s worktree inside the task folder `task`.
 pub fn member_path(task: &Path, repo: &Path) -> PathBuf {
     task.join(repo.file_name().unwrap_or_default())
@@ -117,9 +127,9 @@ pub fn create_multi_repo_worktree(
     let mut created: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
     for member in members {
         let path = member_path(task, member);
-        let existed = chda_git::local_branches(member)
-            .map(|b| b.iter().any(|b| b == branch))
-            .unwrap_or(false);
+        // Rollback force-deletes only branches this run created, so when
+        // the check fails the branch counts as the user's.
+        let existed = chda_git::has_local_branch(member, branch).unwrap_or(true);
         if let Err(e) = crate::create_worktree(member, branch, &path, None) {
             roll_back(task, branch, &created);
             return Err(MultiRepoError {
@@ -155,7 +165,8 @@ fn roll_back(task: &Path, branch: &str, created: &[(PathBuf, PathBuf, bool)]) {
             let _ = chda_git::delete_branch(repo, branch, true);
         }
     }
-    let _ = fs::remove_dir(task);
+    // A refresh may have written guidance into the folder meanwhile.
+    let _ = prune_task_folder(task);
 }
 
 /// Add `repo` to an existing multi-repo worktree: `branch` in its own
@@ -238,15 +249,22 @@ pub fn remove_task_folder(task: &Path) -> io::Result<Vec<String>> {
             fs::remove_file(&file)?;
         }
     }
-    let mut left: Vec<String> = fs::read_dir(task)?
+    let (litter, mut left): (Vec<PathBuf>, Vec<PathBuf>) = fs::read_dir(task)?
         .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
+        .map(|e| e.path())
+        .partition(|p| is_litter(p));
     if left.is_empty() {
+        for file in litter {
+            fs::remove_file(file)?;
+        }
         fs::remove_dir(task)?;
     }
     left.sort();
-    Ok(left)
+    Ok(left
+        .iter()
+        .filter_map(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .collect())
 }
 
 /// Remove a task folder that holds nothing but chda's own guidance files,
@@ -262,7 +280,7 @@ pub fn prune_task_folder(task: &Path) -> io::Result<bool> {
         let guidance = path
             .file_name()
             .is_some_and(|n| GUIDANCE_FILES.iter().any(|g| n == *g));
-        if !guidance || !owned_by_chda(&path)? {
+        if !is_litter(&path) && (!guidance || !owned_by_chda(&path)?) {
             return Ok(false);
         }
         files.push(path);
@@ -388,9 +406,11 @@ mod tests {
         repo(&api);
         repo(&web);
         repo(&worker);
-        // web already has the branch; worker has it checked out elsewhere,
-        // so its worktree cannot be added.
+        // web already has the branch, next to a tag of the same name;
+        // worker has it checked out elsewhere, so its worktree cannot be
+        // added.
         git(&web, &["branch", "login"]);
+        git(&web, &["tag", "login"]);
         git(
             &worker,
             &["worktree", "add", "-q", "-b", "login", "../other-login"],
@@ -407,7 +427,12 @@ mod tests {
         assert!(err.to_string().starts_with("worker: "), "{err}");
         assert!(!task.exists());
         assert!(!branches(&api).contains(&"login".to_owned()));
-        assert!(branches(&web).contains(&"login".to_owned()));
+        let web_branch = std::process::Command::new("git")
+            .args(["rev-parse", "--verify", "--quiet", "refs/heads/login"])
+            .current_dir(&web)
+            .status()
+            .unwrap();
+        assert!(web_branch.success(), "web's own branch survives");
         let linked = |r: &Path| {
             chda_git::list_worktrees(r)
                 .unwrap()
@@ -505,6 +530,24 @@ mod tests {
         );
         assert!(!task.join("AGENTS.md").exists());
         assert!(remove_task_folder(&root.join("gone")).unwrap().is_empty());
+        // Finder's metadata does not keep a folder alive.
+        let finder = root.join("finder");
+        fs::create_dir_all(&finder).unwrap();
+        write_task_guidance(&finder, "b", None, &[]).unwrap();
+        fs::write(finder.join(".DS_Store"), "x").unwrap();
+        assert!(remove_task_folder(&finder).unwrap().is_empty());
+        assert!(!finder.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn roll_back_removes_guidance_a_refresh_wrote_meanwhile() {
+        let root = scratch("rollback-guidance");
+        let task = root.join("task");
+        fs::create_dir_all(&task).unwrap();
+        write_task_guidance(&task, "b", None, &[]).unwrap();
+        roll_back(&task, "b", &[]);
+        assert!(!task.exists());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -527,6 +570,7 @@ mod tests {
             "a file the user took over stays"
         );
         fs::remove_file(task.join("CLAUDE.md")).unwrap();
+        fs::write(task.join(".DS_Store"), "x").unwrap();
         assert!(prune_task_folder(&task).unwrap());
         assert!(!task.exists());
         assert!(!prune_task_folder(&task).unwrap());
