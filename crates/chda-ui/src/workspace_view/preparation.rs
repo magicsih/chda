@@ -817,6 +817,7 @@ impl WorkspaceView {
             return Some(self.sheet_frame(
                 "Worktree preparation".into(),
                 body,
+                None,
                 editor.error.clone(),
                 "Shift ↵ New line   ·   Esc Cancel",
             ));
@@ -1017,6 +1018,7 @@ impl WorkspaceView {
         Some(self.sheet_frame(
             "Prepare new worktree".into(),
             body,
+            None,
             None,
             "Esc Continue working   ·   Find this run in Setup",
         ))

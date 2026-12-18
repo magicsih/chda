@@ -409,6 +409,41 @@ fn creation_that_fails_in_one_repository_leaves_nothing_behind(cx: &mut TestAppC
     assert_eq!(tabs(&h), 1);
 }
 
+/// In the default 960x640 window the sheet of a six-repository project
+/// scrolls its fields, not its buttons: Create stays in view.
+#[gpui::test]
+fn a_tall_sheet_keeps_its_buttons_in_view(cx: &mut TestAppContext) {
+    let mut shop = PathBuf::new();
+    let mut h = Harness::open(cx, "multi-tall", |home| {
+        shop = home.home.join("work/shop");
+        let members: Vec<PathBuf> = ["auth", "billing", "catalog", "gateway", "notify", "search"]
+            .iter()
+            .map(|name| shop.join(name))
+            .collect();
+        for member in &members {
+            repo_at(member);
+        }
+        project(&shop, &members).save(&home.config).unwrap();
+    });
+    h.wait_prompt();
+    h.cx.simulate_resize(gpui::size(gpui::px(960.0), gpui::px(640.0)));
+    let r = shop.clone();
+    h.cx.update(|window, cx| h.view.update(cx, |v, cx| v.open_sheet(r, window, cx)));
+    h.cx.run_until_parked();
+    h.cx.update(|window, cx| window.simulate_next_frame(cx));
+    let panel = h.cx.debug_bounds("form-panel").expect("the sheet is drawn");
+    for control in ["form-cancel", "form-submit"] {
+        let button = h.cx.debug_bounds(control).expect("its buttons are drawn");
+        assert!(
+            button.top() >= panel.top() && button.bottom() <= panel.bottom(),
+            "{control} {button:?} is outside the sheet {panel:?}"
+        );
+    }
+    click(&mut h, "form-submit");
+    let task = shop.parent().unwrap().join("shop.worktrees");
+    h.wait_for("the worktrees", move |_, _| task.exists());
+}
+
 /// A member's preparation runs before anything opens; the task folder
 /// waits for it and opens after Open.
 #[gpui::test]

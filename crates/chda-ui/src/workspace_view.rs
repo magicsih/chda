@@ -7535,6 +7535,7 @@ impl WorkspaceView {
             confirm.title.clone(),
             body,
             None,
+            None,
             "Tab choose · Enter / Space activate · Esc cancel",
         ))
     }
@@ -7638,8 +7639,7 @@ impl WorkspaceView {
                             .text_sm()
                             .child(destination.replace('/', "/\u{200b}")),
                     ),
-            )
-            .child(self.form_actions(false, sheet.busy, cx));
+            );
         Some(self.sheet_frame(
             if sheet.members.is_some() {
                 "New multi-repo worktree".into()
@@ -7647,6 +7647,7 @@ impl WorkspaceView {
                 "New worktree".into()
             },
             body,
+            Some(self.form_actions(false, sheet.busy, cx)),
             None,
             "↵ Create   ·   Esc Cancel   ·   Tab Next field   ·   Shift ↵ New line",
         ))
@@ -7678,8 +7679,8 @@ impl WorkspaceView {
                         div()
                             .text_xs()
                             .child("The first nonempty line names this task."),
-                    )
-                    .child(self.form_actions(true, false, cx)),
+                    ),
+                Some(self.form_actions(true, false, cx)),
                 sheet.error.clone(),
                 "↵ Save   ·   Esc Cancel   ·   Shift ↵ New line",
             ),
@@ -7751,11 +7752,13 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    /// A modal panel near the top of the window.
+    /// A modal panel near the top of the window. Only `body` scrolls, so
+    /// `actions` below it stay in view however tall the body grows.
     fn sheet_frame(
         &self,
         title: String,
         body: gpui::Div,
+        actions: Option<AnyElement>,
         error: Option<String>,
         hint: &'static str,
     ) -> AnyElement {
@@ -7780,7 +7783,6 @@ impl WorkspaceView {
                         .w(px(480.0))
                         .max_w(relative(1.0))
                         .max_h(relative(0.9))
-                        .overflow_y_scroll()
                         .p_4()
                         .rounded_md()
                         .bg(blend(bg, fg, 0.08))
@@ -7794,15 +7796,34 @@ impl WorkspaceView {
                         .gap_2()
                         .child(
                             div()
+                                .flex_none()
                                 .text_lg()
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .child(title),
                         )
-                        .child(body)
-                        .children(
-                            error.map(|e| div().text_xs().text_color(gpui::rgb(0xf38ba8)).child(e)),
+                        .child(
+                            div()
+                                .id("form-body")
+                                .flex_shrink(1.0)
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(body),
                         )
-                        .child(div().text_xs().text_color(fg.opacity(0.5)).child(hint)),
+                        .children(actions.map(|a| div().flex_none().child(a)))
+                        .children(error.map(|e| {
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(gpui::rgb(0xf38ba8))
+                                .child(e)
+                        }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(fg.opacity(0.5))
+                                .child(hint),
+                        ),
                 ),
         )
         .into_any_element()

@@ -273,6 +273,7 @@ impl WorkspaceView {
             "Copy for sharing".into(),
             div().child(body),
             None,
+            None,
             "Shift ↵ New line · Enter Copy · Esc Cancel",
         ))
     }

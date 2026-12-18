@@ -965,48 +965,46 @@ impl WorkspaceView {
                     .flex()
                     .flex_col()
                     .children(rows),
+            );
+        let actions = div()
+            .flex()
+            .gap_2()
+            .justify_end()
+            .pt_2()
+            .child(
+                div()
+                    .id("members-cancel")
+                    .debug_selector(|| "members-cancel".into())
+                    .px_3()
+                    .py_2()
+                    .rounded_sm()
+                    .bg(fg.opacity(0.08))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_members_sheet(window, cx);
+                    }))
+                    .child("Cancel"),
             )
             .child(
                 div()
-                    .flex()
-                    .gap_2()
-                    .justify_end()
-                    .pt_2()
-                    .child(
-                        div()
-                            .id("members-cancel")
-                            .debug_selector(|| "members-cancel".into())
-                            .px_3()
-                            .py_2()
-                            .rounded_sm()
-                            .bg(fg.opacity(0.08))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_members_sheet(window, cx);
-                            }))
-                            .child("Cancel"),
+                    .id("members-save")
+                    .debug_selector(|| "members-save".into())
+                    .px_3()
+                    .py_2()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(fg.opacity(0.45))
+                    .bg(fg.opacity(0.12))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(fg.opacity(0.2)))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.save_members_sheet(window, cx)),
                     )
-                    .child(
-                        div()
-                            .id("members-save")
-                            .debug_selector(|| "members-save".into())
-                            .px_3()
-                            .py_2()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(fg.opacity(0.45))
-                            .bg(fg.opacity(0.12))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(fg.opacity(0.2)))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.save_members_sheet(window, cx)
-                            }))
-                            .child(if converting {
-                                "Use as multi-repo project"
-                            } else {
-                                "Save"
-                            }),
-                    ),
+                    .child(if converting {
+                        "Use as multi-repo project"
+                    } else {
+                        "Save"
+                    }),
             );
         Some(self.sheet_frame(
             if converting {
@@ -1015,6 +1013,7 @@ impl WorkspaceView {
                 "Repositories in this project".into()
             },
             body,
+            Some(actions.into_any_element()),
             sheet.error.clone(),
             "Click to check   ·   Esc Cancel",
         ))
