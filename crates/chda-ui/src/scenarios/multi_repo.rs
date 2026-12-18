@@ -332,6 +332,11 @@ fn a_folder_of_repositories_works_as_one_project(cx: &mut TestAppContext) {
     h.wait_for("worker in AGENTS.md", move |_, _| {
         std::fs::read_to_string(&file).is_ok_and(|t| t.contains("`worker/`"))
     });
+    // The repository that joins later gets the task's note too.
+    assert_eq!(
+        git_out(&worker, &["config", "branch.feat/login.description"]),
+        "Sign in with passkeys"
+    );
 
     // One confirmation deletes every worktree and branch; the folder stays
     // only for a file chda did not write, and the notification names it.
