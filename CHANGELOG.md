@@ -4,6 +4,12 @@ All notable changes to chda. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); entries are
 generated from conventional commit messages by release-plz.
 
+## [1.11.0](https://github.com/magicsih/chda/compare/v1.10.0...v1.11.0) - 2026-12-18
+
+### Added
+
+- *(worktrees)* create one worktree folder across the repositories of a multi-repo project ([#332](https://github.com/magicsih/chda/pull/332))
+
 ## [1.10.0](https://github.com/magicsih/chda/compare/v1.9.1...v1.10.0) - 2026-12-06
 
 ### Added
