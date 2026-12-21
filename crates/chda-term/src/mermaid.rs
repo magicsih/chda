@@ -162,11 +162,15 @@ fn indent(line: &str) -> usize {
 /// Where an unfenced diagram starting at `start` (content at column `col`)
 /// ends: the index of its last line, or `None` when the lines run out before
 /// the end is known. A blank line ends it unless the next line is still
-/// part of the body: indented deeper than the header, or inside an open
-/// `subgraph`/`loop`/... block.
+/// part of the body: inside an open `subgraph`/`loop`/... block, or at least
+/// as deep as a body indented under the header (deeper than the header while
+/// there is no body yet). A table below stays out even though Codex indents
+/// its cells one column deeper than the header.
 fn unfenced_end(lines: &[&str], start: usize, col: usize) -> Option<usize> {
     let mut depth = 0;
     let mut last = start;
+    // The least indentation of the body lines so far.
+    let mut body: Option<usize> = None;
     let mut j = start + 1;
     while j < lines.len() {
         let text = content(lines[j]).1;
@@ -175,12 +179,17 @@ fn unfenced_end(lines: &[&str], start: usize, col: usize) -> Option<usize> {
         }
         if text.is_empty() {
             let next = (j + 1..lines.len()).find(|&k| !lines[k].trim().is_empty())?;
-            if depth > 0 || indent(lines[next]) > col {
+            let in_body = match body {
+                None => indent(lines[next]) > col,
+                Some(body) => body > col && indent(lines[next]) >= body,
+            };
+            if depth > 0 || in_body {
                 j = next;
                 continue;
             }
             return Some(last);
         }
+        body = Some(body.map_or(indent(lines[j]), |b| b.min(indent(lines[j]))));
         depth = (depth + depth_change(text)).max(0);
         last = j;
         j += 1;
@@ -336,6 +345,37 @@ mod tests {
         assert_eq!(
             last_diagram(text).as_deref(),
             Some("sequenceDiagram\nloop Every minute\nA->>B: ping\n\nB-->>A: pong\nend\n")
+        );
+    }
+
+    #[test]
+    fn text_below_an_indented_body_is_not_part_of_it() {
+        // Codex shows a diagram it cannot draw as its source, indented under
+        // the answer, and indents the cells of the table below by one more
+        // column than the header.
+        let text = "• 아키텍처는 다음과 같습니다.\n\n  flowchart TB\n      C[\"Client\"]\n\n      subgraph GCP[\"Cloud\"]\n          API[\"API\"]\n      end\n\n      C --> API\n\n   서비스      담당 기능\n  ━━━━━━━━━  ━━━━━━━━━\n   Cloud Run   재화, 덱\n\n  이 구성이 기본입니다.";
+        assert_eq!(
+            last_diagram(text).as_deref(),
+            Some(
+                "flowchart TB\n    C[\"Client\"]\n\n    subgraph GCP[\"Cloud\"]\n        API[\"API\"]\n    end\n\n    C --> API\n"
+            )
+        );
+        // A body as deep as its header ends at a blank line, whatever comes
+        // after it.
+        let text = "  sequenceDiagram\n  Alice->>Bob: Hi\n\n   항목   값\n  ━━━━━  ━━━\n   a      1\n\n  done";
+        assert_eq!(
+            last_diagram(text).as_deref(),
+            Some("sequenceDiagram\nAlice->>Bob: Hi\n")
+        );
+        let mut t = crate::Terminal::new(crate::Size { cols: 40, rows: 12 }, 10_000).unwrap();
+        t.feed("  flowchart LR\r\n      A --> B\r\n\r\n   서비스   기능\r\n   API      재화\r\n\r\n  끝".as_bytes());
+        assert_eq!(
+            diagrams(&t.frame().unwrap()),
+            [Diagram {
+                first_row: 0,
+                last_row: 1,
+                source: "flowchart LR\n    A --> B\n".into()
+            }]
         );
     }
 
