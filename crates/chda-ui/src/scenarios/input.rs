@@ -109,6 +109,42 @@ fn cmd_hover_underlines_a_url_and_cmd_click_opens_it(cx: &mut TestAppContext) {
     );
     h.cx.simulate_click(at, cmd);
     assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/x"));
+
+    // Korean prose closes the parenthesis and goes on with a particle.
+    h.type_text("clear; echo '공개 URL(https://seorilabs.github.io/cosmic-slime/)에 배포'");
+    h.keys("enter");
+    h.wait_for("the Korean output row", {
+        let term = term.clone();
+        move |_, cx| {
+            let frame = term.read(cx).frame();
+            (0..frame.size.rows).any(|y| frame.row_text(y).starts_with("공개 URL"))
+        }
+    });
+    let row = h.read(|_, cx| {
+        let frame = term.read(cx).frame();
+        (0..frame.size.rows)
+            .find(|&y| frame.row_text(y).starts_with("공개 URL"))
+            .unwrap()
+    });
+    // `공개 URL(` takes nine cells: each syllable is two wide.
+    let url = "https://seorilabs.github.io/cosmic-slime/";
+    let cell = |col: f32| {
+        point(
+            geometry.origin.x + geometry.cell_width * (col + 0.5),
+            geometry.origin.y + geometry.line_height * (f32::from(row) + 0.5),
+        )
+    };
+    let on_url = cell(9.0 + 20.0);
+    h.cx.simulate_mouse_move(on_url, None, cmd);
+    let link = h.read(|_, cx| term.read(cx).hovered_link.clone());
+    assert!(
+        matches!(link.map(|l| l.open), Some(crate::terminal_view::LinkOpen::Url(u)) if u == url)
+    );
+    h.cx.simulate_click(on_url, cmd);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    // The particle after the parenthesis is not part of any link.
+    h.cx.simulate_mouse_move(cell(9.0 + url.len() as f32 + 1.0), None, cmd);
+    assert!(h.read(|_, cx| term.read(cx).hovered_link.is_none()));
 }
 
 #[gpui::test]

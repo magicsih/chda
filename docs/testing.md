@@ -100,8 +100,8 @@ journey, exact-candidate three-round plan and independent visual/IME gates.
 | Shells get a UTF-8 locale | `input::shells_get_the_locale` | #38 |
 | Linux foreground cwd without OSC 7, byte-preserving paths and deleted directories | `chda-pty` `foreground_cwd_*` | #186 |
 | Linux desktop-entry filtering, TCP/UDP and IPv6 socket sampling, notification activation targeting the exact pane | `platform::linux::tests::*`, `platform::resources::linux::tests::*`, `platform::tests::linux_notification_clicks_preserve_the_exact_pane` | #187, #197, #198 |
-| cmd-hover and cmd-click on a URL | `input::cmd_hover_underlines_a_url_and_cmd_click_opens_it` | #7 |
-| Mermaid output: cmd-click and the palette open the offline viewer | `diagrams::mermaid_output_opens_in_the_offline_viewer` | #35 |
+| cmd-hover and cmd-click on a URL, also one in parentheses with prose right after the closing one | `input::cmd_hover_underlines_a_url_and_cmd_click_opens_it`, `chda-term` `links::tests::a_url_ends_at_a_closing_bracket_it_never_opened` | #7 |
+| Mermaid output: cmd-click and the palette open the offline viewer; a table Codex prints below a diagram's source stays out of it | `diagrams::mermaid_output_opens_in_the_offline_viewer`, `diagrams::a_table_below_codex_diagram_source_stays_out_of_the_viewer`, `chda-term` `mermaid::tests::text_below_an_indented_body_is_not_part_of_it` | #35 |
 | Right-click a folder in `ls -la`: open a tab there, `cd` there | `paths::ls_folder_opens_a_terminal_tab_and_cds_there` | #34 |
 | Right-click `src/main.rs:12:5`: reveal in Finder, copy relative path | `paths::compiler_error_path_reveals_the_file` | #34 |
 | Space-containing parenthesized paths, also after prose such as `(see …:5:2)`, Unicode and soft wraps use the same complete target and line/column for hover, cmd-click and path menus, never the prose or an existing shorter prefix | `paths::parenthesized_space_paths_hover_open_and_reveal_across_wraps`, `chda-term` `links::tests::parenthesized_*` | #164 |

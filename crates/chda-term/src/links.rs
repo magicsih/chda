@@ -84,18 +84,12 @@ pub fn links_at(frame: &Frame, x: u16, y: u16) -> Vec<Link> {
     let Some(byte) = line.byte_at(y, x) else {
         return result;
     };
-    if let Some(m) = URL
-        .find_iter(&line.text)
-        .find(|m| m.range().contains(&byte))
-    {
-        let url = trim_url(m.as_str());
-        if m.start() + url.len() > byte {
-            result.push(Link {
-                cells: line.cells(m.start(), m.start() + url.len()),
-                target: url_target(url),
-            });
-            return result;
-        }
+    if let Some((start, url)) = url_at(&line.text, byte) {
+        result.push(Link {
+            cells: line.cells(start, start + url.len()),
+            target: url_target(url),
+        });
+        return result;
     }
     let mut out = Vec::new();
     if let Some((range, inner)) = QUOTED.captures_iter(&line.text).find_map(|c| {
@@ -348,6 +342,49 @@ fn could_be_path(s: &str) -> bool {
     !s.contains("://")
         && !s.starts_with('-')
         && !s.chars().all(|c| c == '.' || c == '/' || c == '~')
+}
+
+/// The URL covering byte `byte` of `text`, with its start. What a URL loses
+/// to [`url_prefix`] can hold the next one, as in `[https://a](https://b)`.
+fn url_at(text: &str, byte: usize) -> Option<(usize, &str)> {
+    let mut from = 0;
+    while let Some(m) = URL.find_at(text, from) {
+        if m.start() > byte {
+            return None;
+        }
+        let url = url_prefix(m.as_str());
+        let end = m.start() + url.len();
+        if byte < end {
+            return Some((m.start(), url));
+        }
+        from = end;
+    }
+    None
+}
+
+/// A URL ends at a closing bracket it never opened, as in
+/// `(https://example.com/)에서`, then loses trailing punctuation.
+fn url_prefix(url: &str) -> &str {
+    let mut open = [0usize; 3];
+    for (at, ch) in url.char_indices() {
+        let (kind, opens) = match ch {
+            '(' => (0, true),
+            ')' => (0, false),
+            '[' => (1, true),
+            ']' => (1, false),
+            '{' => (2, true),
+            '}' => (2, false),
+            _ => continue,
+        };
+        if opens {
+            open[kind] += 1;
+        } else if open[kind] == 0 {
+            return trim_url(&url[..at]);
+        } else {
+            open[kind] -= 1;
+        }
+    }
+    trim_url(url)
 }
 
 /// Drop trailing punctuation that usually ends a sentence, and a closing
@@ -671,6 +708,41 @@ mod tests {
             "the closing paren is not the link"
         );
         assert!(!is_url(link_at(&f, 0, 0)));
+    }
+
+    #[test]
+    fn a_url_ends_at_a_closing_bracket_it_never_opened() {
+        // Korean prose puts a particle right after the parenthesis.
+        let text = "공개 URL(https://seorilabs.github.io/cosmic-slime/)에 배포했습니다.";
+        let f = frame(80, &[text], &[]);
+        let url = "https://seorilabs.github.io/cosmic-slime/";
+        let start = text.chars().position(|c| c == 'h').unwrap() as u16;
+        let end = start + url.len() as u16 - 1;
+        let link = link_at(&f, start + 3, 0).unwrap();
+        assert_eq!(link.target, LinkTarget::Url(url.into()));
+        assert_eq!(link.cells, vec![(0, start, end)]);
+        assert!(!is_url(link_at(&f, end + 1, 0)), "the parenthesis is prose");
+        assert!(!is_url(link_at(&f, end + 2, 0)), "the particle is prose");
+
+        // A URL that a cut URL gave back is found as well, and Unicode in
+        // the path stays part of the URL.
+        let text =
+            "[https://a.example/x](https://b.example/y)를 https://ko.wikipedia.org/wiki/서울";
+        let f = frame(120, &[text], &[]);
+        let col = |needle: &str| text[..text.find(needle).unwrap()].chars().count() as u16;
+        let at = |x: u16| link_at(&f, x, 0).map(|l| l.target);
+        assert_eq!(
+            at(col("a.example") + 1),
+            Some(LinkTarget::Url("https://a.example/x".into()))
+        );
+        assert_eq!(
+            at(col("b.example") + 1),
+            Some(LinkTarget::Url("https://b.example/y".into()))
+        );
+        assert_eq!(
+            at(col("ko.wikipedia")),
+            Some(LinkTarget::Url("https://ko.wikipedia.org/wiki/서울".into()))
+        );
     }
 
     #[test]
