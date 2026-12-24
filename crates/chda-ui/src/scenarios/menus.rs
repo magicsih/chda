@@ -13,6 +13,18 @@ fn desktop_commands_keep_new_tab_first_and_expose_platform_menu_actions(cx: &mut
     h.read(|view, cx| {
         let items = view.palette_items(cx);
         assert_eq!(items.first().unwrap().label.as_str(), "New tab");
+        // The Linux desktop journey reaches Rename tab with ten Down presses.
+        assert_eq!(items[10].label, "Rename tab");
+        for (label, key) in [
+            ("Filter projects", "cmd-p"),
+            ("Open HTML from last reply", "cmd-shift-b"),
+        ] {
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i.label == label && i.detail == crate::platform::shortcut(key))
+            );
+        }
         for label in [
             "About chda",
             "Settings...",

@@ -6502,8 +6502,6 @@ impl WorkspaceView {
             ("Toggle zoom", "cmd-shift-enter", "zoom"),
             ("Equalize splits", "cmd-ctrl-=", "equalize"),
             ("Toggle sidebar", "cmd-b", "sidebar"),
-            ("Filter projects", "cmd-p", "filter_projects"),
-            ("Open HTML from last reply", "cmd-shift-b", "reply_html"),
             (
                 "Expand all repositories",
                 "every worktree list in Projects",
@@ -6536,6 +6534,8 @@ impl WorkspaceView {
                 "Mermaid in this pane's output, rendered offline",
                 "view_diagram",
             ),
+            ("Filter projects", "cmd-p", "filter_projects"),
+            ("Open HTML from last reply", "cmd-shift-b", "reply_html"),
         ]
         .into_iter()
         .map(|(label, detail, action)| PaletteItem {
