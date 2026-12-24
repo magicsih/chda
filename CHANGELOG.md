@@ -4,6 +4,16 @@ All notable changes to chda. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); entries are
 generated from conventional commit messages by release-plz.
 
+## [1.12.0](https://github.com/magicsih/chda/compare/v1.11.0...v1.12.0) - 2026-12-24
+
+### Added
+
+- filter projects and open HTML from the last agent reply ([#339](https://github.com/magicsih/chda/pull/339))
+
+### Fixed
+
+- *(term)* open URLs and Mermaid diagrams without the text that follows them ([#338](https://github.com/magicsih/chda/pull/338))
+
 ## [1.11.0](https://github.com/magicsih/chda/compare/v1.10.0...v1.11.0) - 2026-12-18
 
 ### Added
