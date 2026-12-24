@@ -1,0 +1,18 @@
+{
+  "accepted_at": "2026-12-24T06:14:25Z",
+  "accepted_interpretation": "publish-with-incomplete-native-validation",
+  "blocked_evidence_sha256": "28fac17249740a55bf1cbec2fbadf02ac632606ae105b2c332b9aec95b9fe786",
+  "config_sha256": "01578742b4626c1490e550807434731ed7467462b83e4d676031f2ee491b268a",
+  "incomplete_checks": [
+    "before-build-native-e2e",
+    "before-deploy-native-e2e",
+    "three-native-review-rounds"
+  ],
+  "independent_assessment_sha256": "c990edc3f73c6837648868a5342800ac2e2f91ce19ac497f213841f9a2e6f475",
+  "owner": "magicsih",
+  "owner_instruction": "이번 버전만 변경 범위 검수 — 전체 검수 3회와 전체 E2E 2회는 미실행으로 기록하고, 서명 ZIP에서 한글 Enter 재검수 1회, HTML 열기, 실제 업데이트와 셸 보존 확인 후 공개 (약 1~2시간)",
+  "schema": 1,
+  "sha": "7b69bb1bd986999e234d500a658f951a03abcd27",
+  "tag": "v1.12.0",
+  "tree": "7387d6922220615b2941a089050989af443c1faf"
+}

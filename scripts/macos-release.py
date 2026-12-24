@@ -45,6 +45,7 @@ V191_ARTIFACT_CHECKS = ARTIFACT_CHECKS | frozenset((
     'automation-permission-prompt', 'computer-use-connection'))
 V1100_ARTIFACT_CHECKS = ARTIFACT_CHECKS | {'needs-attention'}
 V1110_ARTIFACT_CHECKS = ARTIFACT_CHECKS | {'multi-repo-project'}
+V1120_ARTIFACT_CHECKS = ARTIFACT_CHECKS | {'project-search-korean-enter', 'last-reply-html'}
 EXCEPTION_CHECKS = ARTIFACT_CHECKS | frozenset((
     'three-native-review-rounds', 'before-build-native-e2e', 'before-deploy-native-e2e'))
 EXCEPTION_PATH = 'docs/releases/v0.1.21-native-input-exception.json'
@@ -63,6 +64,7 @@ EXCEPTION_PATHS = {
     'v1.9.1': 'docs/releases/v1.9.1-publication-approval.json',
     'v1.10.0': 'docs/releases/v1.10.0-publication-approval.json',
     'v1.11.0': 'docs/releases/v1.11.0-publication-approval.json',
+    'v1.12.0': 'docs/releases/v1.12.0-publication-approval.json',
 }
 OWNER_INSTRUCTIONS = {
     'v0.1.21': '이제 좀 공개해라 좀',
@@ -74,6 +76,7 @@ OWNER_INSTRUCTIONS = {
     'v1.9.1': '이번 패치 한정으로 요청한 세 항목과 서명·공증·CI 검수 후 공개',
     'v1.10.0': 'v1.10.0 변경 범위 검수 후 공개',
     'v1.11.0': '변경 범위만 (Recommended)',
+    'v1.12.0': '이번 버전만 변경 범위 검수 — 전체 검수 3회와 전체 E2E 2회는 미실행으로 기록하고, 서명 ZIP에서 한글 Enter 재검수 1회, HTML 열기, 실제 업데이트와 셸 보존 확인 후 공개 (약 1~2시간)',
     'v0.1.22': '예외 출시: 반복 검수 생략 (권장)',
     'v0.1.23': 'PR 병합하고 공개해 빨리. 아무도 쓰는 사람도 없는데 뭘 자꾸 뜸을드려 빨리 빨리 좀 해 그냥',
     'v0.1.24': '공개 하자',
@@ -198,7 +201,7 @@ def validate_exception(data, record_text, tag, sha, tree, config, stage, now,
     require(tag in EXCEPTION_PATHS and record_text is not None,
             'This release has no recorded owner exception')
     reduced = tag == 'v0.1.22'
-    requires_artifact = reduced or tag in ('v1.5.2', 'v1.9.1', 'v1.10.0', 'v1.11.0')
+    requires_artifact = reduced or tag in ('v1.5.2', 'v1.9.1', 'v1.10.0', 'v1.11.0', 'v1.12.0')
     record = read_json_text(record_text)
     record_names = ('schema', 'tag', 'sha', 'tree', 'config_sha256', 'owner',
                     'owner_instruction', 'accepted_interpretation', 'accepted_at',
@@ -276,6 +279,7 @@ def validate_exception(data, record_text, tag, sha, tree, config, stage, now,
                     'v1.9.1': V191_ARTIFACT_CHECKS,
                     'v1.10.0': V1100_ARTIFACT_CHECKS,
                     'v1.11.0': V1110_ARTIFACT_CHECKS,
+                    'v1.12.0': V1120_ARTIFACT_CHECKS,
                 }.get(tag, ARTIFACT_CHECKS)
                 unique_items(artifact['checks'], checks)
     return data
@@ -611,6 +615,17 @@ def native_archive(root, tag):
 
 def exception_notes(tag):
     """Per-version validation notices for explicitly approved releases."""
+    if tag == 'v1.12.0':
+        return ('**⌘P**로 Projects에서 이름, 경로, 브랜치나 메모를 검색하세요. '
+                '화살표로 고르고 Enter를 누르면 해당 작업이 열립니다.\n\n'
+                'Claude Code와 Codex에서 **⌘⇧B**를 누르면 마지막으로 완료된 답변의 로컬 HTML을 '
+                '기본 브라우저로 엽니다. 현재 작업 폴더나 ~/Pages 안에 파일이 하나면 바로 열리고, '
+                '여러 개이거나 다른 위치에 있으면 목록에서 고를 수 있습니다.\n\n'
+                '이번 버전은 공식 서명 ZIP에서 한글 입력과 HTML 열기, 앱 실행과 IPC, '
+                '실제 업데이트 후 기존 셸 유지를 확인한 뒤 공개합니다. '
+                '43개 조건 전체의 독립 검수 3회와 전체 E2E 2회는 생략했습니다. '
+                '[검수 범위](https://github.com/%s/blob/main/docs/releases/'
+                'v1.12.0-publication-approval.md).\n\n' % REPO)
     if tag == 'v1.11.0':
         return ('여러 저장소로 이루어진 프로젝트에서 **New worktree...**를 고르면 저장소마다 같은 '
                 '브랜치를 한 작업 폴더에 만들고, 그 폴더에서 터미널이나 에이전트 하나로 모든 저장소를 다룰 수 있습니다.\n\n'
