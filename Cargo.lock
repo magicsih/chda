@@ -1004,12 +1004,16 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
+ "percent-encoding",
  "pulldown-cmark",
  "raw-window-handle",
+ "regex",
  "serde_json",
  "skrifa 0.40.0",
  "sysinfo",
  "time",
+ "unicode-normalization",
+ "url",
 ]
 
 [[package]]

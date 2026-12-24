@@ -17,8 +17,10 @@ pub mod minimax;
 mod opencode;
 mod pricing;
 pub mod quota;
+mod reply;
 mod session;
 mod sharing;
+pub use reply::{LastReply, ReplyRevision, last_reply};
 pub mod statusline;
 mod usage;
 

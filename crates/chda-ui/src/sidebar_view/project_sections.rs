@@ -148,12 +148,17 @@ impl SidebarView {
         let name = section
             .map_or("Uncategorized", |s| s.name.as_str())
             .to_owned();
-        let collapsed = section.map_or(self.uncategorized_collapsed, |s| s.collapsed);
+        let collapsed =
+            !self.filter.active() && section.map_or(self.uncategorized_collapsed, |s| s.collapsed);
         let count = self
             .model
             .repos
             .iter()
-            .filter(|r| self.repo_section(&r.path) == id.as_deref())
+            .filter(|r| {
+                self.repo_section(&r.path) == id.as_deref()
+                    && !self.archived_repos.contains(&r.path)
+                    && self.filter.matches(r)
+            })
             .count();
         let marker = status_color(Some(AgentStatus::Working), self.fg, self.bg);
         div()
@@ -185,7 +190,9 @@ impl SidebarView {
             .on_click({
                 let id = id.clone();
                 cx.listener(move |this, _, _, cx| {
-                    this.set_section_collapsed(id.clone(), !collapsed, cx)
+                    if !this.filter.active() {
+                        this.set_section_collapsed(id.clone(), !collapsed, cx)
+                    }
                 })
             })
             .on_mouse_down(MouseButton::Right, {
@@ -198,15 +205,18 @@ impl SidebarView {
             .drag_over::<RepoDrag>(move |s, _, _, _| s.bg(marker.opacity(0.16)))
             .on_drop({
                 let id = id.clone();
-                cx.listener(move |_, drag: &RepoDrag, _, cx| {
+                cx.listener(move |this, drag: &RepoDrag, _, cx| {
                     cx.stop_propagation();
+                    if this.filter.active() {
+                        return;
+                    }
                     cx.emit(SidebarEvent::AssignRepoSection {
                         repo: drag.path.clone(),
                         section: id.clone(),
                     });
                 })
             })
-            .when_some(section, |d, section| {
+            .when_some(section.filter(|_| !self.filter.active()), |d, section| {
                 let drag = SectionDrag {
                     id: section.id.clone(),
                     index,
@@ -256,11 +266,41 @@ impl SidebarView {
             .into_any_element()
     }
 
+    pub(super) fn matched_projects(&self) -> usize {
+        self.model
+            .repos
+            .iter()
+            .filter(|r| !self.archived_repos.contains(&r.path) && self.filter.matches(r))
+            .count()
+    }
+
+    pub(super) fn section_repos(&self, id: Option<&str>) -> Vec<(usize, &RepoEntry)> {
+        let open = self.active_open_session_repos();
+        Sidebar::order_project_indices(
+            &self.model.repos,
+            self.project_sort,
+            self.project_sessions_first,
+            |r| open.contains(&r.path),
+        )
+        .into_iter()
+        .map(|i| (i, &self.model.repos[i]))
+        .filter(|(_, repo)| {
+            !self.archived_repos.contains(&repo.path)
+                && self.repo_section(&repo.path) == id
+                && self.filter.matches(repo)
+        })
+        .collect()
+    }
+
     pub(super) fn render_project_groups(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut rows = Vec::new();
         let mut layout = Vec::new();
         let mut append = |section: Option<&ProjectSection>, index: usize, grouped: bool| {
             let id = section.map(|s| s.id.clone());
+            let section_repos = self.section_repos(id.as_deref());
+            if self.filter.active() && section_repos.is_empty() {
+                return;
+            }
             if grouped {
                 rows.push(self.render_project_section(section, index, cx));
                 layout.push(ProjectLayout {
@@ -270,51 +310,11 @@ impl SidebarView {
             }
             let collapsed =
                 grouped && section.map_or(self.uncategorized_collapsed, |s| s.collapsed);
-            if !collapsed {
-                let mut section_repos: Vec<(usize, &chda_core::RepoEntry)> = self
-                    .model
-                    .repos
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| {
-                        if self.archived_repos.contains(&r.path) {
-                            return false;
-                        }
-                        !grouped || self.repo_section(&r.path) == id.as_deref()
-                    })
-                    .collect();
-
-                let open_repos = self.active_open_session_repos();
-                let has_session = |r: &chda_core::RepoEntry| open_repos.contains(&r.path);
-
-                if !self.project_sessions_first {
-                    if self.project_sort == chda_config::ProjectSortMode::Alphabetical {
-                        section_repos.sort_by(|(_, a), (_, b)| {
-                            chda_core::Sidebar::compare_projects_alphabetical(a, b)
-                        });
-                    }
-                } else {
-                    let (mut with_sessions, mut without_sessions): (Vec<_>, Vec<_>) =
-                        section_repos.into_iter().partition(|(_, r)| has_session(r));
-
-                    with_sessions.sort_by(|(_, a), (_, b)| {
-                        chda_core::Sidebar::compare_projects_alphabetical(a, b)
-                    });
-
-                    if self.project_sort == chda_config::ProjectSortMode::Alphabetical {
-                        without_sessions.sort_by(|(_, a), (_, b)| {
-                            chda_core::Sidebar::compare_projects_alphabetical(a, b)
-                        });
-                    }
-
-                    with_sessions.extend(without_sessions);
-                    section_repos = with_sessions;
-                }
-
+            if !collapsed || self.filter.active() {
                 for (i, repo) in section_repos {
                     rows.push(self.render_repo(i, repo, cx));
                     layout.push(ProjectLayout {
-                        repo: Some((repo.path.clone(), repo.collapsed)),
+                        repo: Some((repo.path.clone(), repo.collapsed && !self.filter.active())),
                         section: id.clone(),
                     });
                 }

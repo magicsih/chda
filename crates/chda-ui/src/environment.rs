@@ -45,6 +45,7 @@ pub trait System {
     fn on_notification_click(&self, handler: Box<dyn Fn(NotificationTarget)>, cx: &gpui::App);
     /// Open a file with the system's default application.
     fn open_file(&self, path: &Path, cx: &gpui::App);
+    fn open_html(&self, file: &platform::HtmlFile) -> std::io::Result<()>;
     /// Show `path` selected in its folder in the file manager.
     fn reveal_path(&self, path: &Path, cx: &gpui::App);
     /// Installed apps that can open a folder (editors, git clients, ...).
@@ -100,6 +101,9 @@ impl System for NativeSystem {
         platform::init_notifications(handler, cx);
     }
 
+    fn open_html(&self, file: &platform::HtmlFile) -> std::io::Result<()> {
+        platform::open_html(file)
+    }
     fn open_file(&self, path: &Path, cx: &gpui::App) {
         cx.open_with_system(path);
     }

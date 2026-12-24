@@ -81,6 +81,8 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(platform::shortcut("cmd-ctrl-down"), ResizeDown, None),
         KeyBinding::new(platform::shortcut("cmd-ctrl-="), EqualizeSplits, None),
         KeyBinding::new(platform::shortcut("cmd-shift-enter"), ToggleZoom, None),
+        KeyBinding::new(platform::shortcut("cmd-shift-b"), OpenReplyHtml, None),
+        KeyBinding::new(platform::shortcut("cmd-p"), FilterProjects, None),
         KeyBinding::new(platform::shortcut("cmd-b"), ToggleSidebar, None),
         KeyBinding::new(platform::shortcut("cmd-shift-o"), AddRepo, None),
         KeyBinding::new(platform::shortcut("cmd-shift-n"), NewWindow, None),

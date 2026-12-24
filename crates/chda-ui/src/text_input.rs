@@ -240,6 +240,10 @@ impl TextInput {
         if event.prefer_character_input && ks.key_char.is_some() {
             return;
         }
+        if self.marked.is_some() && matches!(ks.key.as_str(), "enter" | "up" | "down" | "escape") {
+            cx.stop_propagation();
+            return;
+        }
         match ks.key.as_str() {
             "enter" if self.multiline && ks.modifiers.shift => self.insert("\n", cx),
             "enter" => cx.emit(TextInputEvent::Submit(self.text.clone())),

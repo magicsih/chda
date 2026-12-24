@@ -16,6 +16,7 @@ pub enum PaletteCommand {
     /// A keyboard action by name, dispatched by the workspace.
     Action(&'static str),
     GoToWorktree(PathBuf),
+    OpenAttachment(crate::workspace_view::html::Attachment),
     RunAgent(PathBuf, String),
     /// Run the `agent-presets` entry with this name.
     RunPreset(PathBuf, String),
@@ -192,6 +193,10 @@ impl Palette {
                 let selected = i == self.selected;
                 div()
                     .id(("palette-item", i))
+                    .when(
+                        matches!(item.command, PaletteCommand::OpenAttachment(_)),
+                        |d| d.tooltip(crate::tooltip::text(item.detail.clone())),
+                    )
                     .flex()
                     .flex_row()
                     .h(px(ROW_HEIGHT))
@@ -240,6 +245,10 @@ impl Render for Palette {
                 .scroll_to_item(self.selected, ScrollStrategy::Nearest);
         }
         let fg = self.fg;
+        let items = self.matches();
+        let path = items.get(self.selected).and_then(|(_, item)| {
+            matches!(item.command, PaletteCommand::OpenAttachment(_)).then(|| item.detail.clone())
+        });
         div()
             .id("command-palette")
             .debug_selector(|| "command-palette".into())
@@ -273,7 +282,7 @@ impl Render for Palette {
             .child(
                 uniform_list(
                     "palette-rows",
-                    self.matches().len(),
+                    items.len(),
                     cx.processor(|this, range, _, cx| this.rows(range, cx)),
                 )
                 .with_sizing_behavior(ListSizingBehavior::Infer)
@@ -282,6 +291,9 @@ impl Render for Palette {
                 .max_h(px(ROW_HEIGHT * MAX_VISIBLE_ROWS as f32))
                 .track_scroll(&self.scroll),
             )
+            .when_some(path, |d, path| {
+                d.child(div().px_2().text_xs().flex_none().child(path))
+            })
     }
 }
 
