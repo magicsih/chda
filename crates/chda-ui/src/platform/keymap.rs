@@ -15,6 +15,8 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("cmd-shift-o", "ctrl-shift-o"),
     ("cmd-shift-n", "ctrl-shift-n"),
     ("cmd-shift-p", "ctrl-shift-p"),
+    ("cmd-p", "ctrl-alt-p"),
+    ("cmd-shift-b", "ctrl-alt-b"),
     ("cmd-shift-a", "ctrl-shift-a"),
     ("cmd-shift-,", "ctrl-shift-,"),
     ("cmd-alt-left", "ctrl-shift-left"),

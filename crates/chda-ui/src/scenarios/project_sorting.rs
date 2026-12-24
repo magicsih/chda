@@ -252,6 +252,18 @@ fn project_sorting_controls_render_at_narrow_and_default_widths(cx: &mut TestApp
     assert!(h.cx.debug_bounds("project-sort-toggle").is_some());
     assert!(h.cx.debug_bounds("project-sessions-first-toggle").is_some());
 
+    h.keys("cmd-p");
+    h.type_text("app");
+    draw_sidebar_frame(&mut h);
+    let count = h.cx.debug_bounds("projects-count").unwrap();
+    let sort = h.cx.debug_bounds("project-sort-toggle").unwrap();
+    assert!(
+        count.bottom() <= sort.top(),
+        "the count must not overlap sorting"
+    );
+    h.keys("escape");
+    draw_sidebar_frame(&mut h);
+
     // Click works at 180px
     click(&mut h, "project-sort-toggle");
     assert_eq!(

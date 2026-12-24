@@ -96,12 +96,7 @@ pub fn recent_answers(
     roots: &[PathBuf],
     count: usize,
 ) -> Option<Vec<String>> {
-    if session.0.is_empty()
-        || session.0.len() > 256
-        || session.0.contains(['/', '\\'])
-        || !matches!(agent, AgentId::Claude | AgentId::Codex)
-        || count == 0
-    {
+    if count == 0 {
         return None;
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -265,19 +260,23 @@ fn occurrences<'a>(text: &'a str, selected: &'a str) -> impl Iterator<Item = usi
     })
 }
 
-/// Assistant text blocks of the exact conversation. `last` keeps only that
-/// many of the newest; without it the lookup must be complete, as uniqueness
-/// checks need, and gives up past 2048 blocks.
-fn answers(
+/// Only regular files under the adapter roots can be transcript candidates.
+/// A partial search cannot establish a unique local conversation.
+pub(super) fn conversation_files(
     agent: AgentId,
     session: &SessionId,
     roots: &[PathBuf],
     deadline: std::time::Instant,
-    last: Option<usize>,
-) -> Vec<Answer> {
-    use std::io::{BufRead, Read};
+) -> Vec<PathBuf> {
+    if session.0.is_empty()
+        || session.0.len() > 256
+        || session.0.contains(['/', '\\'])
+        || !matches!(agent, AgentId::Claude | AgentId::Codex)
+    {
+        return Vec::new();
+    }
     let mut stack: Vec<_> = roots.iter().cloned().map(|p| (p, 0)).collect();
-    let mut out = Vec::new();
+    let mut files = Vec::new();
     let mut visited = 0;
     while let Some((dir, depth)) = stack.pop() {
         let entries = match std::fs::read_dir(dir) {
@@ -288,10 +287,7 @@ fn answers(
         for entry in entries {
             let Ok(entry) = entry else { return Vec::new() };
             visited += 1;
-            if visited > 20_000
-                || (last.is_none() && out.len() >= 2048)
-                || std::time::Instant::now() >= deadline
-            {
+            if visited > 20_000 || std::time::Instant::now() >= deadline {
                 return Vec::new(); // Incomplete lookup cannot prove uniqueness.
             }
             let Ok(kind) = entry.file_type() else {
@@ -315,88 +311,108 @@ fn answers(
                 path.extension().is_some_and(|e| e == "jsonl")
                     && path
                         .file_stem()
-                        .is_some_and(|n| n.to_string_lossy().ends_with(&session.0))
+                        .and_then(|n| n.to_str())
+                        .and_then(|name| name.strip_suffix(&session.0))
+                        .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('-'))
             };
             if !candidate {
                 continue;
             }
-            let Ok(file) = std::fs::File::open(&path) else {
-                return Vec::new();
-            };
-            if !file
-                .metadata()
-                .is_ok_and(|m| m.is_file() && m.len() <= 33_554_432)
-            {
+            files.push(path);
+        }
+    }
+    files
+}
+
+/// Assistant text blocks of the exact conversation. `last` keeps only that
+/// many of the newest; without it the lookup must be complete, as uniqueness
+/// checks need, and gives up past 2048 blocks.
+fn answers(
+    agent: AgentId,
+    session: &SessionId,
+    roots: &[PathBuf],
+    deadline: std::time::Instant,
+    last: Option<usize>,
+) -> Vec<Answer> {
+    use std::io::{BufRead, Read};
+    let mut out = Vec::new();
+    for path in conversation_files(agent, session, roots, deadline) {
+        let Ok(file) = std::fs::File::open(&path) else {
+            return Vec::new();
+        };
+        if !file
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 33_554_432)
+        {
+            return Vec::new();
+        }
+        let reader = std::io::BufReader::new(file.take(33_554_433));
+        let mut confirmed = agent == AgentId::Claude;
+        let mut version = None;
+        for (line_index, line) in reader.lines().enumerate() {
+            if std::time::Instant::now() >= deadline {
                 return Vec::new();
             }
-            let reader = std::io::BufReader::new(file.take(33_554_433));
-            let mut confirmed = agent == AgentId::Claude;
-            let mut version = None;
-            for (line_index, line) in reader.lines().enumerate() {
-                if std::time::Instant::now() >= deadline {
+            let Ok(line) = line else { return Vec::new() };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                return Vec::new(); // A partial transcript cannot prove uniqueness.
+            };
+            if agent == AgentId::Codex && value["type"] == "session_meta" {
+                if value["payload"]["id"].as_str() != Some(&session.0) {
                     return Vec::new();
                 }
-                let Ok(line) = line else { return Vec::new() };
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
-                    return Vec::new(); // A partial transcript cannot prove uniqueness.
+                confirmed = true;
+                version = value["payload"]["cli_version"].as_str().map(str::to_owned);
+                continue;
+            }
+            if !confirmed {
+                continue;
+            }
+            let (content, id, answer_version) = if agent == AgentId::Codex
+                && value["type"] == "response_item"
+                && value["payload"]["type"] == "message"
+                && value["payload"]["role"] == "assistant"
+            {
+                (
+                    &value["payload"]["content"],
+                    value["payload"]["id"].as_str(),
+                    version.clone(),
+                )
+            } else if agent == AgentId::Claude
+                && value["type"] == "assistant"
+                && value["message"]["role"] == "assistant"
+                && value["sessionId"].as_str() == Some(&session.0)
+            {
+                (
+                    &value["message"]["content"],
+                    value["uuid"].as_str(),
+                    value["version"].as_str().map(str::to_owned),
+                )
+            } else {
+                continue;
+            };
+            for (index, block) in content.as_array().into_iter().flatten().enumerate() {
+                if !matches!(block["type"].as_str(), Some("text" | "output_text")) {
+                    continue;
+                }
+                let Some(text) = block["text"].as_str() else {
+                    continue;
                 };
-                if agent == AgentId::Codex && value["type"] == "session_meta" {
-                    if value["payload"]["id"].as_str() != Some(&session.0) {
-                        return Vec::new();
-                    }
-                    confirmed = true;
-                    version = value["payload"]["cli_version"].as_str().map(str::to_owned);
-                    continue;
+                if text.len() > 1_048_576 || (last.is_none() && out.len() >= 2048) {
+                    return Vec::new();
                 }
-                if !confirmed {
-                    continue;
+                if last.is_some_and(|n| out.len() >= n) {
+                    out.remove(0);
                 }
-                let (content, id, answer_version) = if agent == AgentId::Codex
-                    && value["type"] == "response_item"
-                    && value["payload"]["type"] == "message"
-                    && value["payload"]["role"] == "assistant"
-                {
-                    (
-                        &value["payload"]["content"],
-                        value["payload"]["id"].as_str(),
-                        version.clone(),
-                    )
-                } else if agent == AgentId::Claude
-                    && value["type"] == "assistant"
-                    && value["message"]["role"] == "assistant"
-                    && value["sessionId"].as_str() == Some(&session.0)
-                {
-                    (
-                        &value["message"]["content"],
-                        value["uuid"].as_str(),
-                        value["version"].as_str().map(str::to_owned),
-                    )
-                } else {
-                    continue;
-                };
-                for (index, block) in content.as_array().into_iter().flatten().enumerate() {
-                    if !matches!(block["type"].as_str(), Some("text" | "output_text")) {
-                        continue;
-                    }
-                    let Some(text) = block["text"].as_str() else {
-                        continue;
-                    };
-                    if text.len() > 1_048_576 || (last.is_none() && out.len() >= 2048) {
-                        return Vec::new();
-                    }
-                    if last.is_some_and(|n| out.len() >= n) {
-                        out.remove(0);
-                    }
-                    out.push(Answer {
-                        id: format!(
-                            "{}:{index}",
-                            id.map(str::to_owned)
-                                .unwrap_or_else(|| format!("line{}", line_index + 1))
-                        ),
-                        text: text.into(),
-                        version: answer_version.clone(),
-                    });
-                }
+                out.push(Answer {
+                    id: format!(
+                        "{}:{index}",
+                        id.map(str::to_owned)
+                            .unwrap_or_else(|| format!("line{}", line_index + 1))
+                    ),
+                    text: text.into(),
+                    version: answer_version.clone(),
+                });
             }
         }
     }

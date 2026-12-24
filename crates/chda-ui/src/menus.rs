@@ -77,6 +77,7 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
+            MenuItem::action("Filter Projects", FilterProjects),
             MenuItem::action("Expand All Repositories", ExpandAllRepositories),
             MenuItem::action("Collapse All Repositories", CollapseAllRepositories),
             MenuItem::action("Command Palette", TogglePalette),
@@ -93,6 +94,7 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new("Agents").items([
             MenuItem::action("Needs Attention", ShowAttention),
+            MenuItem::action("Open HTML from Last Reply", OpenReplyHtml),
             MenuItem::separator(),
             MenuItem::action("Run Claude Code Here", RunClaude),
             MenuItem::action("Run Codex Here", RunCodex),

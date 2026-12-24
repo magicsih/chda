@@ -28,6 +28,7 @@ pub struct Recorded {
     pub badge: usize,
     pub beeps: usize,
     pub click: Option<Box<dyn Fn(NotificationTarget)>>,
+    pub browser_failure: bool,
     pub opened_files: Vec<PathBuf>,
     pub revealed: Vec<PathBuf>,
     /// Folders opened from the title bar, with the app's id.
@@ -74,6 +75,13 @@ impl System for RecordingSystem {
         self.0.borrow_mut().click = Some(handler);
     }
 
+    fn open_html(&self, file: &crate::platform::HtmlFile) -> std::io::Result<()> {
+        if self.0.borrow().browser_failure {
+            return Err(std::io::Error::other("no browser"));
+        }
+        self.0.borrow_mut().opened_files.push(file.path.clone());
+        Ok(())
+    }
     fn open_file(&self, path: &Path, _: &App) {
         self.0.borrow_mut().opened_files.push(path.to_path_buf());
     }

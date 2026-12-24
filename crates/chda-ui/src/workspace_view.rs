@@ -24,6 +24,7 @@ pub(crate) use attention::AttentionRow;
 mod children;
 mod commands;
 mod coordination;
+pub(crate) mod html;
 mod identicon;
 mod moves;
 pub(crate) mod multi_repo;
@@ -86,6 +87,8 @@ actions!(
         EqualizeSplits,
         ToggleZoom,
         ToggleSidebar,
+        FilterProjects,
+        OpenReplyHtml,
         ExpandAllRepositories,
         CollapseAllRepositories,
         AddRepo,
@@ -381,6 +384,7 @@ pub struct WorkspaceView {
     preparation_generation: u64,
     pub(crate) share_sheet: Option<sharing::ShareSheet>,
     share_generation: u64,
+    html_request: u64,
     pub(crate) confirm: Option<ConfirmSheet>,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
     /// Inline editor for a tab title.
@@ -575,6 +579,7 @@ impl WorkspaceView {
             preparation_generation: 0,
             share_sheet: None,
             share_generation: 0,
+            html_request: 0,
             confirm: None,
             palette: None,
             renaming: None,
@@ -4291,8 +4296,33 @@ impl WorkspaceView {
             .update(cx, |s, cx| s.set_all_repos_collapsed(true, cx));
     }
 
+    fn quick_action_available(&self) -> bool {
+        self.palette.is_none()
+            && self.confirm.is_none()
+            && self.sheet.is_none()
+            && self.launch_sheet.is_none()
+            && self.note_sheet.is_none()
+            && self.share_sheet.is_none()
+            && self.members_sheet.is_none()
+            && self.preparation_editor.is_none()
+            && self.attention.is_none()
+            && self.renaming.is_none()
+            && self.context_menu.is_none()
+    }
+
+    fn filter_projects(&mut self, _: &FilterProjects, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.quick_action_available() {
+            return;
+        }
+        self.html_request = self.html_request.wrapping_add(1);
+        self.sidebar.update(cx, |s, cx| s.focus_filter(window, cx));
+        cx.notify();
+    }
+
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar_visible = !self.sidebar_visible;
+        let shown = self.sidebar_visible || self.sidebar.read(cx).filtering_temporarily();
+        self.sidebar.update(cx, |s, cx| s.finish_filter(cx));
+        self.sidebar_visible = !shown;
         self.config.sidebar_visible = self.sidebar_visible;
         self.save_config();
         if self.sidebar_visible {
@@ -4589,13 +4619,19 @@ impl WorkspaceView {
                     .collect();
                 self.open_context_menu(ContextMenu { position, items }, cx);
             }
-            SidebarEvent::RefocusTerminal => self.refocus_terminal(window, cx),
+            SidebarEvent::RefocusTerminal => {
+                self.refocus_terminal(window, cx);
+                cx.notify();
+            }
             SidebarEvent::ReposCollapsed => {
                 self.config.collapsed_repos = self.sidebar.read(cx).collapsed_repos();
                 self.save_config();
                 self.refocus_terminal(window, cx);
             }
-            SidebarEvent::OpenWorktree(path) => self.open_worktree(&path, window, cx),
+            SidebarEvent::OpenWorktree(path) => {
+                self.open_worktree(&path, window, cx);
+                cx.notify();
+            }
             SidebarEvent::WorktreeMenu(path, position) => {
                 let repo = self
                     .sidebar
@@ -4968,7 +5004,11 @@ impl WorkspaceView {
             }
             SidebarEvent::ToggleProject => {
                 crate::tooltip::dismiss(window, cx);
-                self.config.project_collapsed = !self.config.project_collapsed;
+                let temporary = self.sidebar.read(cx).filtering_temporarily();
+                self.sidebar.update(cx, |s, cx| s.finish_filter(cx));
+                if !temporary || !self.config.project_collapsed {
+                    self.config.project_collapsed = !self.config.project_collapsed;
+                }
                 self.save_config();
                 self.sync_panes(cx);
                 self.refocus_terminal(window, cx);
@@ -6494,6 +6534,8 @@ impl WorkspaceView {
                 "Mermaid in this pane's output, rendered offline",
                 "view_diagram",
             ),
+            ("Filter projects", "cmd-p", "filter_projects"),
+            ("Open HTML from last reply", "cmd-shift-b", "reply_html"),
         ]
         .into_iter()
         .map(|(label, detail, action)| PaletteItem {
@@ -6906,6 +6948,8 @@ impl WorkspaceView {
                     self.ws.equalize();
                     self.restore_focus(window, cx);
                 }
+                "reply_html" => self.open_reply_html(&OpenReplyHtml, window, cx),
+                "filter_projects" => self.filter_projects(&FilterProjects, window, cx),
                 "sidebar" => self.toggle_sidebar(&ToggleSidebar, window, cx),
                 "expand_repos" => self.expand_all_repositories(&ExpandAllRepositories, window, cx),
                 "collapse_repos" => {
@@ -6959,6 +7003,7 @@ impl WorkspaceView {
                 }
                 _ => {}
             },
+            PaletteCommand::OpenAttachment(file) => self.open_attachment(file, window, cx),
             PaletteCommand::GoToWorktree(path) => self.open_worktree(&path, window, cx),
             PaletteCommand::RunAgent(path, agent) => {
                 if let Some(agent) = AgentId::parse(&agent) {
@@ -8032,6 +8077,8 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(Self::add_repo))
             .on_action(cx.listener(Self::new_worktree_action))
             .on_action(cx.listener(Self::toggle_palette))
+            .on_action(cx.listener(Self::filter_projects))
+            .on_action(cx.listener(Self::open_reply_html))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::increase_font_size))
             .on_action(cx.listener(Self::decrease_font_size))
@@ -8157,26 +8204,29 @@ impl Render for WorkspaceView {
                     .w_full()
                     .flex()
                     .flex_row()
-                    .when(self.sidebar_visible, |d| {
-                        d.child(
-                            div()
-                                .w(sidebar_width)
-                                .h_full()
-                                .flex_shrink_0()
-                                .relative()
-                                .flex()
-                                .flex_col()
-                                .border_r_1()
-                                .border_color(divider)
-                                .child(
-                                    div().flex_1().min_h_0().child(
-                                        AnyView::from(self.sidebar.clone())
-                                            .cached(StyleRefinement::default().size_full()),
-                                    ),
-                                )
-                                .child(self.render_sidebar_grip(divider, cx)),
-                        )
-                    })
+                    .when(
+                        self.sidebar_visible || self.sidebar.read(cx).filtering_temporarily(),
+                        |d| {
+                            d.child(
+                                div()
+                                    .w(sidebar_width)
+                                    .h_full()
+                                    .flex_shrink_0()
+                                    .relative()
+                                    .flex()
+                                    .flex_col()
+                                    .border_r_1()
+                                    .border_color(divider)
+                                    .child(
+                                        div().flex_1().min_h_0().child(
+                                            AnyView::from(self.sidebar.clone())
+                                                .cached(StyleRefinement::default().size_full()),
+                                        ),
+                                    )
+                                    .child(self.render_sidebar_grip(divider, cx)),
+                            )
+                        },
+                    )
                     .child(main),
             )
             .when(self.sidebar_drag, |d| {

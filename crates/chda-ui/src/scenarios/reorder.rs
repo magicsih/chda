@@ -82,6 +82,16 @@ fn dragging_repository_headers_reorders_and_persists(cx: &mut TestAppContext) {
     let tabs = h.read(|v, _| v.ws.tabs().len());
     let focused = h.read(|v, _| v.ws.focused_pane());
 
+    h.keys("cmd-p");
+    h.type_text("/src/");
+    let (from, to) = (header(&mut h, 0), header(&mut h, 2));
+    drag(&mut h, from, to);
+    assert_eq!(names(&h), ["a", "b", "c"]);
+    assert_eq!(saved_order(&h), repos);
+    h.keys("escape");
+    super::sidebar::draw_sidebar_frame(&mut h);
+    assert!(h.read(|v, cx| v.sidebar.read(cx).filter_input.read(cx).text().is_empty()));
+
     // A collapsed group moves like an expanded one and stays collapsed.
     let at = header(&mut h, 1);
     h.cx.simulate_click(at, Modifiers::none());

@@ -5,6 +5,7 @@ implementation. Approval records identify the exact reviewed commit and scope.
 
 | Date | Design | Version | Status | Issues |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | [Projects filter and HTML attachments](2026-12-24-project-search-html/design.md) with [test plan](2026-12-24-project-search-html/test-plan.json) | 1.0 | Approved for L3 and a Ready PR | |
 | 2026-12-18 | [Multi-repo projects](2026-12-18-multi-repo-projects/design.md) with [test plan](2026-12-18-multi-repo-projects/test-plan.json) · [ADR 0025](../decisions/0025-multi-repo-task-folders.md) | 1.0 | Approved; L3 through public release | |
 | 2026-10-21 | [Gemini and MiniMax support](2026-10-21-gemini-minimax/design.md) with [test plan](2026-10-21-gemini-minimax/test-plan.json) and [validation](2026-10-21-gemini-minimax/validation.md) | 1.0 | Approved; implementation prepared for review | |
 | 2026-10-14 | [Open issue batch](2026-10-14-open-issues/design.md) · [approval](2026-10-14-open-issues/approval.md) | 1.0 | Approved; implementation in progress, direct to main | #241–#252; #158, #161, #173 closed |

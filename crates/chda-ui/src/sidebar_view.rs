@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+mod project_filter;
 mod project_sections;
 use project_sections::{DropTargets, SectionEditor};
 use std::path::{Path, PathBuf};
@@ -253,6 +254,8 @@ pub struct SidebarView {
     repo_sections: std::collections::BTreeMap<PathBuf, String>,
     uncategorized_collapsed: bool,
     section_editor: Option<SectionEditor>,
+    filter: project_filter::ProjectFilter,
+    pub(crate) filter_input: gpui::Entity<crate::text_input::TextInput>,
     section_drop_targets: DropTargets,
     pub(crate) child_groups: Vec<ChildGroup>,
     pub active_label: chda_config::ActiveLabel,
@@ -536,9 +539,8 @@ impl SidebarView {
     /// The window gives the sidebar this width. Taken from the window rather
     /// than measured, so a narrowed sidebar never draws a frame with pictures.
     pub(crate) fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        let before = self.pictures_fit();
-        self.width = Some(width);
-        if self.pictures_fit() != before {
+        if self.width != Some(width) {
+            self.width = Some(width);
             cx.notify();
         }
     }
@@ -632,6 +634,12 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let fg = self.fg;
+        // Keep the count and the project actions on separate lines when
+        // they would crowd out the title or overlap each other.
+        let stacked = name == "Projects"
+            && self
+                .width
+                .is_some_and(|w| w < if self.filter.active() { 320.0 } else { 270.0 });
         let selector = format!(
             "{}-section-toggle",
             if name == "Projects" {
@@ -644,6 +652,7 @@ impl SidebarView {
             .flex_none()
             .flex()
             .flex_row()
+            .when(stacked, |d| d.flex_col())
             .text_xs()
             .text_color(fg.opacity(0.6))
             .hover(|s| s.bg(fg.opacity(0.08)))
@@ -651,7 +660,8 @@ impl SidebarView {
                 div()
                     .id(ElementId::Name(selector.clone().into()))
                     .debug_selector(move || selector)
-                    .flex_1()
+                    .when(!stacked, |d| d.flex_1())
+                    .when(stacked, |d| d.flex_none().pr_2())
                     .min_w_0()
                     .flex()
                     .flex_row()
@@ -681,6 +691,8 @@ impl SidebarView {
                             .id(ElementId::Name(
                                 format!("{}-count", name.to_lowercase()).into(),
                             ))
+                            .debug_selector(move || format!("{}-count", name.to_lowercase()))
+                            .flex_none()
                             .rounded_sm()
                             .px_1()
                             .ml_1()
@@ -689,7 +701,11 @@ impl SidebarView {
                                 "{count} {}",
                                 name.to_lowercase()
                             )))
-                            .child(count.to_string()),
+                            .child(if name == "Projects" && self.filter.active() {
+                                format!("{} / {count}", self.matched_projects())
+                            } else {
+                                count.to_string()
+                            }),
                     ),
             )
             .child(
@@ -697,7 +713,8 @@ impl SidebarView {
                     .flex()
                     .items_center()
                     .pr_2()
-                    .pt_2()
+                    .when(!stacked, |d| d.pt_2())
+                    .when(stacked, |d| d.justify_end())
                     .pb_1()
                     .child(button),
             )
@@ -710,6 +727,8 @@ impl SidebarView {
             repo_sections: Default::default(),
             uncategorized_collapsed: false,
             section_editor: None,
+            filter: Default::default(),
+            filter_input: Self::new_filter(fg, bg, cx),
             section_drop_targets: Default::default(),
             child_groups: Vec::new(),
             active_label: Default::default(),
@@ -809,7 +828,7 @@ impl SidebarView {
         // A reveal not drawn yet (PROJECT collapsed, sidebar hidden) is for
         // the highlight it was scheduled with; once that moves on, expanding
         // PROJECT later must not scroll to the earlier worktree.
-        if self.reveal.is_some() && self.reveal != self.selected {
+        if self.filter.cursor.is_none() && self.reveal.is_some() && self.reveal != self.selected {
             self.reveal = None;
         }
         if let Some((repo, path)) = found
@@ -861,6 +880,11 @@ impl SidebarView {
     pub fn set_colors(&mut self, fg: Hsla, bg: Hsla, cx: &mut Context<Self>) {
         self.fg = fg;
         self.bg = bg;
+        self.filter_input.update(cx, |input, cx| {
+            input.fg = fg;
+            input.bg = bg;
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -901,6 +925,9 @@ impl SidebarView {
     /// Collapse or expand a repository's worktrees, from its header or the
     /// sticky name standing in for it.
     fn toggle_repo(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.filter.active() {
+            return;
+        }
         if let Some(r) = self.model.repo_mut(path) {
             r.collapsed = !r.collapsed;
         }
@@ -948,7 +975,7 @@ impl SidebarView {
     fn render_repo(&self, index: usize, repo: &RepoEntry, cx: &mut Context<Self>) -> AnyElement {
         let fg = self.fg;
         let path = repo.path.clone();
-        let collapsed = repo.collapsed;
+        let collapsed = repo.collapsed && !self.filter.active();
         let drag = RepoDrag {
             path: path.clone(),
             index,
@@ -958,7 +985,7 @@ impl SidebarView {
                 format!("repo:{}", repo.path.display()).into(),
             ))
             .debug_selector(move || format!("repo-{index}"))
-            .on_drag(drag, {
+            .when(!self.filter.active(), |d| d.on_drag(drag, {
                 let (name, fg, bg) = (repo.name.clone(), fg, self.bg);
                 move |_, _, _, cx| {
                     crate::external_drop::start_internal(cx);
@@ -968,7 +995,7 @@ impl SidebarView {
                         bg: blend(bg, fg, 0.12),
                     })
                 }
-            })
+            }))
             .flex()
             .flex_row()
             .items_center()
@@ -997,6 +1024,10 @@ impl SidebarView {
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(repo.name.clone()),
             )
+            .when(self.filter.active(),|d|d.child(div().flex_1().min_w_0().text_xs().overflow_hidden()
+                .text_ellipsis().whitespace_nowrap().text_color(fg.opacity(0.75))
+                .child(repo.path.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into_owned()))
+                .tooltip(crate::tooltip::text(repo.path.display().to_string())))
             .when_some(repo.members.as_ref(), |d, members| {
                 let names: Vec<String> = members
                     .iter()
@@ -1051,8 +1082,8 @@ impl SidebarView {
             })
             .on_drop(cx.listener({
                 let path = path.clone();
-                move |_, drag: &RepoDrag, _, cx| {
-                    if drag.path != path {
+                move |this, drag: &RepoDrag, _, cx| {
+                    if !this.filter.active() && drag.path != path {
                         cx.emit(SidebarEvent::MoveRepo {
                             from: drag.path.clone(),
                             to: path.clone(),
@@ -1080,7 +1111,7 @@ impl SidebarView {
             );
         }
         if !collapsed {
-            for wt in &repo.worktrees {
+            for wt in self.filter.rows(repo) {
                 col = col.child(self.render_worktree(wt, repo, cx));
             }
         }
@@ -1474,9 +1505,10 @@ impl SidebarView {
             .when(dot == Some(AgentStatus::WaitingInput), |d| {
                 d.bg(waiting_tint(self.fg, self.bg))
             })
-            .when(self.selected.as_ref() == Some(&wt.path), |d| {
-                d.bg(fg.opacity(SELECTED_ROW))
-            })
+            .when(
+                self.filter.cursor.as_ref().or(self.selected.as_ref()) == Some(&wt.path),
+                |d| d.bg(fg.opacity(SELECTED_ROW)),
+            )
             .hover(|s| s.bg(fg.opacity(0.08)))
             .on_click({
                 let path = path.clone();
@@ -1484,6 +1516,10 @@ impl SidebarView {
                     if matches!(event, ClickEvent::Mouse(e) if e.up.button != MouseButton::Left) {
                         return;
                     }
+                    if this.filter.active() && !this.filtered_paths().contains(&path) {
+                        return;
+                    }
+                    this.finish_filter(cx);
                     this.select_row(Some(path.clone()), cx);
                     // The rest of a double or triple click belongs to the
                     // same open.
@@ -1732,6 +1768,7 @@ impl SidebarView {
                         }
                         this.select_row(Some(member.clone()), cx);
                         if event.click_count() == 1 {
+                            this.finish_filter(cx);
                             cx.emit(SidebarEvent::OpenWorktree(member.clone()));
                         }
                     })
@@ -2388,7 +2425,7 @@ impl SidebarView {
 }
 
 impl Render for SidebarView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_interaction_safety(cx.has_active_drag());
         let fg = self.fg;
         let empty = self.model.repos.is_empty();
@@ -2490,9 +2527,9 @@ impl Render for SidebarView {
             .flex()
             .flex_col()
             .min_h_0()
-            .when(self.project_collapsed, |d| d.flex_shrink_1())
-            .when(!self.project_collapsed, |d| {
-                d.flex_none().max_h(relative(0.4))
+            .flex_shrink_1()
+            .when(!self.project_collapsed || self.filter.temporary, |d| {
+                d.max_h(relative(0.4))
             })
             .overflow_y_scroll()
             .track_scroll(&self.sessions_scroll)
@@ -2648,7 +2685,7 @@ impl Render for SidebarView {
         let project_header = self
             .section_header(
                 "Projects",
-                self.project_collapsed,
+                self.project_collapsed && !self.filter.temporary,
                 active_repos_count,
                 SidebarEvent::ToggleProject,
                 project_buttons,
@@ -2712,7 +2749,8 @@ impl Render for SidebarView {
                 )
             })
             .child(repo_groups)
-            .when(empty, |d| {
+            .when(self.filter.active() && self.matched_projects()==0,|d|d.child(div().px_2().py_1().text_xs().child("No matching projects. Clear the filter or try another name.")))
+            .when(empty && !self.filter.active(), |d| {
                 d.child(
                     div()
                         .px_2()
@@ -2734,15 +2772,22 @@ impl Render for SidebarView {
             .sticky_repo
             .as_ref()
             .and_then(|path| self.model.repos.iter().find(|r| &r.path == path));
+        // Leave room for the sticky header, main worktree and first
+        // branch, even on a short window with many open sessions.
         let project_region = div()
             .relative()
             .flex_1()
-            .min_h_0()
+            .min_h(gpui::px(REPO_CONTEXT_HEIGHT + 2.0 * 28.0))
             .flex()
             .flex_col()
             .child(
                 div()
                     .id("project-list")
+                    .when(self.filter.active(), |d| {
+                        // A press on a temporary heading must not take Escape
+                        // or the next typed character away from the filter.
+                        d.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    })
                     .debug_selector(|| "project-list".into())
                     .flex_1()
                     .min_h_0()
@@ -2820,8 +2865,18 @@ impl Render for SidebarView {
             .child(sessions_header)
             .when(!self.sessions_collapsed, |d| d.child(sessions_list))
             .child(project_header)
+            .when(!self.project_collapsed || self.filter.temporary, |d| {
+                d.child(
+                    self.filter_bar(cx)
+                        .when(window.viewport_size().height < gpui::px(420.0), |d| {
+                            d.py_0()
+                        }),
+                )
+            })
             .children(self.render_section_editor())
-            .when(!self.project_collapsed, |d| d.child(project_region))
+            .when(!self.project_collapsed || self.filter.temporary, |d| {
+                d.child(project_region)
+            })
             .children(self.render_archived_section(cx))
             .child(crate::external_drop::catcher(
                 cx.entity(),

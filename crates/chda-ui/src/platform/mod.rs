@@ -7,6 +7,8 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 
+mod html;
+pub(crate) use html::{HtmlFile, open_html};
 mod keymap;
 pub(crate) mod release;
 mod window;

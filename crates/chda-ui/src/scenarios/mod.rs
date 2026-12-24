@@ -54,4 +54,5 @@ mod worktrees;
 
 mod session_shortcuts;
 
+mod quick_open;
 mod reopen;
