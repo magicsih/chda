@@ -4,6 +4,12 @@ All notable changes to chda. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); entries are
 generated from conventional commit messages by release-plz.
 
+## [1.12.1](https://github.com/magicsih/chda/compare/v1.12.0...v1.12.1) - 2026-12-24
+
+### Fixed
+
+- *(update)* macOS 업데이트 뒤 열린 셸을 새 버전에 인계 ([#341](https://github.com/magicsih/chda/pull/341))
+
 ## [1.12.0](https://github.com/magicsih/chda/compare/v1.11.0...v1.12.0) - 2026-12-24
 
 ### Added
