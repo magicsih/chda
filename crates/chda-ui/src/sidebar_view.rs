@@ -539,9 +539,8 @@ impl SidebarView {
     /// The window gives the sidebar this width. Taken from the window rather
     /// than measured, so a narrowed sidebar never draws a frame with pictures.
     pub(crate) fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        let before = self.pictures_fit();
-        self.width = Some(width);
-        if self.pictures_fit() != before {
+        if self.width != Some(width) {
+            self.width = Some(width);
             cx.notify();
         }
     }
@@ -2426,7 +2425,7 @@ impl SidebarView {
 }
 
 impl Render for SidebarView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_interaction_safety(cx.has_active_drag());
         let fg = self.fg;
         let empty = self.model.repos.is_empty();
@@ -2778,7 +2777,7 @@ impl Render for SidebarView {
         let project_region = div()
             .relative()
             .flex_1()
-            .min_h(gpui::px(3.0 * REPO_CONTEXT_HEIGHT))
+            .min_h(gpui::px(REPO_CONTEXT_HEIGHT + 2.0 * 28.0))
             .flex()
             .flex_col()
             .child(
@@ -2867,7 +2866,12 @@ impl Render for SidebarView {
             .when(!self.sessions_collapsed, |d| d.child(sessions_list))
             .child(project_header)
             .when(!self.project_collapsed || self.filter.temporary, |d| {
-                d.child(self.filter_bar(cx))
+                d.child(
+                    self.filter_bar(cx)
+                        .when(window.viewport_size().height < gpui::px(420.0), |d| {
+                            d.py_0()
+                        }),
+                )
             })
             .children(self.render_section_editor())
             .when(!self.project_collapsed || self.filter.temporary, |d| {

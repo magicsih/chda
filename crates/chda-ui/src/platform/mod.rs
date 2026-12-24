@@ -24,22 +24,6 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 
-/// Identifies the native key dispatch still being handled when the IME
-/// commits text and passes a command through in the same dispatch.
-pub(crate) fn current_key_event() -> Option<u64> {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2_app_kit::{NSApplication, NSEventType};
-        let event =
-            NSApplication::sharedApplication(objc2::MainThreadMarker::new()?).currentEvent()?;
-        (event.r#type() == NSEventType::KeyDown).then(|| event.timestamp().to_bits())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        None
-    }
-}
-
 pub(crate) fn init_graphics_diagnostics() {
     #[cfg(target_os = "linux")]
     linux::init_graphics_diagnostics();

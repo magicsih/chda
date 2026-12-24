@@ -374,7 +374,11 @@ fn session_clicks_keep_sessions_still_and_reveal_only_in_project(cx: &mut TestAp
         settle(h);
         let expected = minimal_offset(h, &worktree);
         let row = bounds(h, &selector(key)).unwrap();
-        assert!(row.top() >= viewport.top() && row.bottom() <= viewport.bottom() + px(0.5));
+        assert!(
+            row.top() >= viewport.top() && row.bottom() <= viewport.bottom() + px(0.5),
+            "{row:?} must be fully visible in {viewport:?}, project {:?}",
+            project_scroll(h).bounds()
+        );
         click(h, &selector(key));
         settle(h);
         match key {

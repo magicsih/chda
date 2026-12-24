@@ -60,10 +60,10 @@ impl Reader {
 
     fn claude(&mut self, row: &Value, id: &str) -> Option<()> {
         let ty = row["type"].as_str()?;
-        if !matches!(ty, "user" | "assistant") {
+        if row["isSidechain"] == true || !matches!(ty, "user" | "assistant") {
             return Some(());
         }
-        if row["sessionId"].as_str() != Some(id) || row["isSidechain"] == true {
+        if row["sessionId"].as_str() != Some(id) {
             return None;
         }
         let message = &row["message"];
@@ -105,11 +105,20 @@ impl Reader {
                 self.reset();
                 self.cwd = data["cwd"].as_str().map(PathBuf::from);
             }
-            ("event_msg", Some("turn_aborted" | "user_message" | "error")) => self.reset(),
-            ("response_item", Some("message")) => {
+            ("event_msg", Some("user_message")) => self.reset(),
+            ("event_msg", Some("turn_aborted" | "error")) => {
+                self.turn = None;
                 self.reset();
+            }
+            ("response_item", Some("message")) => {
                 if data["role"] == "assistant" && data["phase"] == "final_answer" {
+                    if self.complete {
+                        self.reset();
+                        self.turn = None;
+                    }
                     self.append(&data["content"])?;
+                } else {
+                    self.reset();
                 }
             }
             ("event_msg", Some("task_complete")) => {
@@ -184,7 +193,8 @@ mod tests {
             r.codex(&row, "a").unwrap();
         }
         assert!(!r.complete);
-        assert_eq!(r.text, "./a.html\n./b.html\n");
+        r.codex(&json!({"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"done"}]}}),"a").unwrap();
+        assert_eq!(r.text, "./a.html\n./b.html\ndone\n");
         let complete =
             |id: &str| json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":id}});
         r.codex(&complete("other"), "a").unwrap();
@@ -211,6 +221,8 @@ mod tests {
             r.claude(&row, "s").unwrap();
             assert_eq!(r.complete, end);
         }
+        r.claude(&json!({"type":"assistant","sessionId":"child","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"./child.html"}]}}),"s").unwrap();
+        assert!(r.complete);
         assert_eq!(r.text, "one\ntwo\n");
         r.claude(&json!({"type":"user","sessionId":"s"}), "s")
             .unwrap();

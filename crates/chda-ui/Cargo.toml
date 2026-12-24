@@ -42,7 +42,6 @@ objc2-app-kit = { workspace = true, features = [
     "NSAccessibility",
     "NSBitmapImageRep",
     "NSDockTile",
-    "NSEvent",
     "NSGraphics",
     "NSGraphicsContext",
     "NSImage",

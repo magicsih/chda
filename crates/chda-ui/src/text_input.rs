@@ -26,7 +26,7 @@ pub struct TextInput {
     painted: Option<Painted>,
     scroll_x: Pixels,
     marked: Option<Range<usize>>,
-    ime_commit: Option<u64>,
+    ime_commit: bool,
     focus_handle: FocusHandle,
     pub placeholder: String,
     pub fg: Hsla,
@@ -57,7 +57,7 @@ impl TextInput {
             painted: None,
             scroll_x: px(0.0),
             marked: None,
-            ime_commit: None,
+            ime_commit: false,
             focus_handle: cx.focus_handle(),
             placeholder: placeholder.into(),
             fg,
@@ -77,7 +77,7 @@ impl TextInput {
         self.cursor = self.text.chars().count();
         self.anchor = self.cursor;
         self.marked = None;
-        self.ime_commit = None;
+        self.ime_commit = false;
         cx.notify();
     }
 
@@ -238,18 +238,26 @@ impl TextInput {
         cx.stop_propagation();
     }
 
+    // A single IME dispatch may both commit the marked text and forward
+    // Return. Clear the guard on the next foreground turn when the IME
+    // handled the key itself, or consume it with the forwarded key.
+    fn end_composition(&mut self, cx: &mut Context<Self>) {
+        if self.marked.take().is_some() {
+            self.ime_commit = true;
+            cx.spawn(async |this, cx| {
+                let _ = this.update(cx, |field, _| field.ime_commit = false);
+            })
+            .detach();
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         if event.prefer_character_input && ks.key_char.is_some() {
             return;
         }
-        // AppKit may finish composition and then forward Return to the field.
-        // Only consume that exact key, never a later press of Return.
-        let commit = self.ime_commit.take();
-        if matches!(ks.key.as_str(), "enter" | "up" | "down" | "escape")
-            && (self.marked.is_some()
-                || (commit.is_some() && commit == crate::platform::current_key_event()))
-        {
+        let commit = std::mem::take(&mut self.ime_commit);
+        if matches!(ks.key.as_str(), "enter" | "up" | "down") && (self.marked.is_some() || commit) {
             cx.stop_propagation();
             return;
         }
@@ -339,9 +347,7 @@ impl EntityInputHandler for TextInput {
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.marked.take().is_some() {
-            self.ime_commit = crate::platform::current_key_event();
-        }
+        self.end_composition(cx);
         cx.notify();
     }
 
@@ -355,9 +361,7 @@ impl EntityInputHandler for TextInput {
         let range = range
             .map(|r| self.utf16_to_char(r.start)..self.utf16_to_char(r.end))
             .unwrap_or_else(|| self.marked.clone().unwrap_or_else(|| self.selection()));
-        if self.marked.is_some() {
-            self.ime_commit = crate::platform::current_key_event();
-        }
+        self.end_composition(cx);
         self.replace(range, text, cx);
     }
 
@@ -373,8 +377,8 @@ impl EntityInputHandler for TextInput {
             .map(|r| self.utf16_to_char(r.start)..self.utf16_to_char(r.end))
             .unwrap_or_else(|| self.marked.clone().unwrap_or_else(|| self.selection()));
         let start = range.start;
-        if self.marked.is_some() && new_text.is_empty() {
-            self.ime_commit = crate::platform::current_key_event();
+        if new_text.is_empty() {
+            self.end_composition(cx);
         }
         self.replace(range, new_text, cx);
         let end = self.cursor;

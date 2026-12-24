@@ -311,7 +311,9 @@ pub(super) fn conversation_files(
                 path.extension().is_some_and(|e| e == "jsonl")
                     && path
                         .file_stem()
-                        .is_some_and(|n| n.to_string_lossy().ends_with(&session.0))
+                        .and_then(|n| n.to_str())
+                        .and_then(|name| name.strip_suffix(&session.0))
+                        .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('-'))
             };
             if !candidate {
                 continue;

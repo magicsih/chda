@@ -177,8 +177,14 @@ fn temporary_filter_respects_sections_composition_and_refresh(cx: &mut TestAppCo
     h.cx.update(|window, cx| {
         field.update(cx, |f, cx| {
             f.replace_text_in_range(None, "orbit", window, cx)
-        })
+        });
+        // A native IME can send the command after committing its marked
+        // text, in the same input dispatch.
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
     });
+    draw_sidebar_frame(&mut h);
+    assert_eq!(h.read(|v, _| v.ws.focused_pane()), pane);
+    assert_eq!(field.read_with(&h.cx, |f, _| f.text().to_owned()), "orbit");
     h.view.update(&mut h.cx, |v, cx| {
         v.sidebar.update(cx, |s, cx| {
             s.model.repos.remove(0);
@@ -208,6 +214,7 @@ fn codex_choice_revalidates_the_answer_and_file_before_launch(cx: &mut TestAppCo
         }
         let folder = home.home.join(".codex/sessions");
         fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("rollout-otherabc.jsonl"), "{}").unwrap();
         let events = [
             json!({"type":"session_meta","payload":{"id":"abc","cwd":root}}),
             json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"1"}}),
