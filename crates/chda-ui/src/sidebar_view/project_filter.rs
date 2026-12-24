@@ -96,6 +96,9 @@ impl SidebarView {
         self.filter.temporary = true;
         window.focus(&self.filter_input.read(cx).focus_handle(cx), cx);
         cx.notify();
+        // The OS delivers composition directly to the last painted input
+        // handler. Install the field before the next native key event.
+        window.defer(cx, |window, cx| window.draw(cx).clear(cx));
     }
 
     fn clear_query(&mut self) {

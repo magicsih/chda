@@ -635,6 +635,12 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let fg = self.fg;
+        // Keep the count and the project actions on separate lines when
+        // they would crowd out the title or overlap each other.
+        let stacked = name == "Projects"
+            && self
+                .width
+                .is_some_and(|w| w < if self.filter.active() { 320.0 } else { 270.0 });
         let selector = format!(
             "{}-section-toggle",
             if name == "Projects" {
@@ -647,6 +653,7 @@ impl SidebarView {
             .flex_none()
             .flex()
             .flex_row()
+            .when(stacked, |d| d.flex_col())
             .text_xs()
             .text_color(fg.opacity(0.6))
             .hover(|s| s.bg(fg.opacity(0.08)))
@@ -654,7 +661,8 @@ impl SidebarView {
                 div()
                     .id(ElementId::Name(selector.clone().into()))
                     .debug_selector(move || selector)
-                    .flex_1()
+                    .when(!stacked, |d| d.flex_1())
+                    .when(stacked, |d| d.flex_none().pr_2())
                     .min_w_0()
                     .flex()
                     .flex_row()
@@ -684,6 +692,8 @@ impl SidebarView {
                             .id(ElementId::Name(
                                 format!("{}-count", name.to_lowercase()).into(),
                             ))
+                            .debug_selector(move || format!("{}-count", name.to_lowercase()))
+                            .flex_none()
                             .rounded_sm()
                             .px_1()
                             .ml_1()
@@ -704,7 +714,8 @@ impl SidebarView {
                     .flex()
                     .items_center()
                     .pr_2()
-                    .pt_2()
+                    .when(!stacked, |d| d.pt_2())
+                    .when(stacked, |d| d.justify_end())
                     .pb_1()
                     .child(button),
             )
@@ -2517,11 +2528,9 @@ impl Render for SidebarView {
             .flex()
             .flex_col()
             .min_h_0()
-            .when(self.project_collapsed && !self.filter.temporary, |d| {
-                d.flex_shrink_1()
-            })
+            .flex_shrink_1()
             .when(!self.project_collapsed || self.filter.temporary, |d| {
-                d.flex_none().max_h(relative(0.4))
+                d.max_h(relative(0.4))
             })
             .overflow_y_scroll()
             .track_scroll(&self.sessions_scroll)
@@ -2764,15 +2773,22 @@ impl Render for SidebarView {
             .sticky_repo
             .as_ref()
             .and_then(|path| self.model.repos.iter().find(|r| &r.path == path));
+        // Leave room for the sticky header, main worktree and first
+        // branch, even on a short window with many open sessions.
         let project_region = div()
             .relative()
             .flex_1()
-            .min_h_0()
+            .min_h(gpui::px(3.0 * REPO_CONTEXT_HEIGHT))
             .flex()
             .flex_col()
             .child(
                 div()
                     .id("project-list")
+                    .when(self.filter.active(), |d| {
+                        // A press on a temporary heading must not take Escape
+                        // or the next typed character away from the filter.
+                        d.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    })
                     .debug_selector(|| "project-list".into())
                     .flex_1()
                     .min_h_0()

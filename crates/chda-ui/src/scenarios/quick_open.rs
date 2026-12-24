@@ -100,6 +100,25 @@ fn open_html_from_the_exact_last_reply(cx: &mut TestAppContext) {
             .is_some_and(|m| m.contains("No local HTML"))
     });
     assert_eq!(h.system.0.borrow().opened_files.len(), 2);
+    // Exercise the same bounded reader used on a hotkey, with no external state.
+    use chda_core::agents::{AgentId, SessionId, last_reply};
+    let roots = [h.home.claude_projects.clone()];
+    let read = || last_reply(AgentId::Claude, &SessionId("exact".into()), &roots);
+    std::fs::write(&record, format!("{one}\n{{")).unwrap();
+    assert!(read().is_none());
+    std::fs::write(&record, &one).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&record)
+        .unwrap();
+    file.set_len(33_554_433).unwrap();
+    assert!(read().is_none());
+    file.set_len(one.len() as u64).unwrap();
+    assert!(read().is_some());
+    let duplicate = roots[0].join("other");
+    std::fs::create_dir(&duplicate).unwrap();
+    std::fs::write(duplicate.join("exact.jsonl"), &none).unwrap();
+    assert!(read().is_none());
 }
 
 #[gpui::test]

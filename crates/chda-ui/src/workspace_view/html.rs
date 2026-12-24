@@ -319,6 +319,12 @@ mod tests {
     #[test]
     fn links_use_the_destination_and_only_local_html() {
         let root = std::env::temp_dir();
+        let path = root.join("메모 1.html");
+        let encoded = url::Url::from_file_path(&path).unwrap();
+        assert_eq!(
+            references(&format!("[doc]({encoded})"), &root, None),
+            [("doc".into(), path)]
+        );
         let items = references(
             "[first](<./메모 (1).html>) and [second](./other%20doc.HTM)\n\n[web](https://example.org/x.html) [code](./s.html#L1) [foreign](file://host/share/a.html)\n\n```html\n./code.html\n```\n\n~/Pages/page.html\n",
             &root,
