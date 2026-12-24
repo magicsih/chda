@@ -1,0 +1,18 @@
+{
+  "accepted_at": "2026-12-24T09:38:21Z",
+  "accepted_interpretation": "publish-with-incomplete-native-validation",
+  "blocked_evidence_sha256": "eb4e883fbbe83f92aa30dbb87a2bde4316eff536deb9b1b6368f986cb756ff10",
+  "config_sha256": "210604a06fccc55ab5f5c1ee4ca311b24d8e964ec52eb362526fd53126305558",
+  "incomplete_checks": [
+    "before-build-native-e2e",
+    "before-deploy-native-e2e",
+    "three-native-review-rounds"
+  ],
+  "independent_assessment_sha256": "13eb8b9e14dc428a59153868a93d887c3c11030f6dcadbe40c61c569c429065d",
+  "owner": "magicsih",
+  "owner_instruction": "권장안대로 구버전은 1회 수동 업그레이드로 진행하고 v1.12.1도 이번에 한해 변경 범위 검수 승인한다. 병합하고 검증해서 릴리즈까지 진행해.",
+  "schema": 1,
+  "sha": "a9e85b2a1618359efa4a69e47d74cf6a9876c068",
+  "tag": "v1.12.1",
+  "tree": "c1e4964d87b9f71499471fd4922aedf0c75f6a47"
+}
