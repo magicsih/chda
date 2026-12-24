@@ -11,7 +11,7 @@
 @property(nonatomic, copy) void (^cancelCheck)(void);
 @property(nonatomic) uint64_t total;
 @property(nonatomic) uint64_t received;
-@property(nonatomic) BOOL installing;
+@property(nonatomic) BOOL cancelling;
 @property(nonatomic) pid_t gui;
 @property(nonatomic, strong) NSPanel *progressWindow;
 @property(nonatomic, strong) NSTextField *progressLabel;
@@ -29,20 +29,33 @@
 - (void)fail:(NSString *)message {
     [self emit:@{@"phase":@"failed", @"message":message ?: @"Update failed"}];
 }
+- (BOOL)cancelRequested {
+    return [NSFileManager.defaultManager fileExistsAtPath:[self.directory stringByAppendingPathComponent:@"cancel"]];
+}
 - (void)poll:(NSTimer *)timer {
     NSFileManager *fm = NSFileManager.defaultManager;
-    if ([fm fileExistsAtPath:[self.directory stringByAppendingPathComponent:@"cancel"]]) {
-        if (self.installReply) { self.installReply(SPUUserUpdateChoiceSkip); self.installReply = nil; }
-        else if (self.cancelCheck) { self.cancelCheck(); self.cancelCheck = nil; }
-        [self fail:@"Update cancelled. Your sessions are unchanged."];
-        [NSApp terminate:nil];
-    } else if (self.installReply && [fm fileExistsAtPath:[self.directory stringByAppendingPathComponent:@"install"]]) {
-        self.installing = YES;
-        self.installReply(SPUUserUpdateChoiceInstall);
+    // The GUI writes install before exiting. Check liveness first so an exit
+    // between the two reads cannot look like an uncommitted cancellation.
+    BOOL guiExited = kill(self.gui, 0) != 0;
+    if (self.installReply && [fm fileExistsAtPath:[self.directory stringByAppendingPathComponent:@"install"]]) {
+        // Sparkle installs automatically when the host exits. Replying Install
+        // here asks it to relaunch, which our broker-only policy vetoes and
+        // aborts the driver's completion callbacks.
+        [timer invalidate];
         self.installReply = nil;
-    } else if (!self.installing && kill(self.gui, 0) != 0) {
-        if (self.installReply) self.installReply(SPUUserUpdateChoiceSkip);
-        else if (self.cancelCheck) self.cancelCheck();
+    } else if (guiExited || [self cancelRequested]) {
+        // Extraction has no cancellation callback. Wait for ready in that case.
+        if (!self.installReply && !self.cancelCheck) return;
+        self.cancelling = YES;
+        // Sparkle handles Skip on the next main-queue turn. Exiting here
+        // would leave an installer that could replace the app on a later quit.
+        if (self.installReply) { self.installReply(SPUUserUpdateChoiceSkip); self.installReply = nil; }
+        else { self.cancelCheck(); self.cancelCheck = nil; }
+    }
+}
+- (void)updater:(SPUUpdater *)updater didFinishUpdateCycleForUpdateCheck:(SPUUpdateCheck)check error:(NSError *)error {
+    if (self.cancelling) {
+        [self fail:@"Update cancelled. Your sessions are unchanged."];
         [NSApp terminate:nil];
     }
 }
@@ -60,6 +73,12 @@
     self.cancelCheck = cancellation; [self phase:@"checking"];
 }
 - (void)showUpdateFoundWithAppcastItem:(SUAppcastItem *)item state:(SPUUserUpdateState *)state reply:(void (^)(SPUUserUpdateChoice))reply {
+    self.cancelCheck = nil;
+    if (self.cancelling || [self cancelRequested]) {
+        self.cancelling = YES;
+        reply(SPUUserUpdateChoiceDismiss);
+        return;
+    }
     if (item.informationOnlyUpdate || ![item.displayVersionString isEqualToString:self.version]) {
         reply(SPUUserUpdateChoiceDismiss); [self fail:@"The selected release is no longer available."];
         [NSApp terminate:nil]; return;

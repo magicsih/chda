@@ -159,11 +159,12 @@ class Fixture:
         ET.ElementTree(feed).write(self.feed / 'appcast.xml', encoding='utf-8', xml_declaration=True)
         if name == 'cancel':
             (job / 'cancel').write_text('1')
+        install = name in ('install', 'install-before-exit')
         gui = subprocess.Popen([str(self.target / 'Contents/MacOS/chda')], env=env,
-                               stdout=self.logs, stderr=self.logs) if name == 'install' else None
+                               stdout=self.logs, stderr=self.logs) if install or name == 'cancel-ready' else None
         if gui:
             time.sleep(1)
-            assert gui.poll() is None, 'initial GUI exited before the installer test' 
+            assert gui.poll() is None, 'initial GUI exited before the installer test'
         helper = subprocess.Popen([str(self.backup / 'Contents/Helpers/chda-updater'),
                                    str(self.target), str(job), '0.1.20', str(gui.pid if gui else os.getpid())],
                                   env=env, stdout=self.logs, stderr=self.logs)
@@ -171,17 +172,35 @@ class Fixture:
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
                 state = self.progress(job)
-                if state.get('phase') == 'ready' and name == 'install':
+                if state.get('phase') == 'ready' and install and gui.poll() is None:
                     (job / 'install').write_text('1')
+                    if name == 'install-before-exit':
+                        # Let the helper observe the commit while the GUI is alive.
+                        time.sleep(1)
+                        assert gui.poll() is None, 'the helper terminated the GUI'
                     gui.terminate()
                     gui.wait(timeout=10)
+                elif state.get('phase') == 'ready' and name == 'cancel-ready':
+                    (job / 'cancel').touch()
                 if state.get('phase') in ('installed', 'failed'):
                     break
                 time.sleep(.1)
-            expected = 'installed' if name == 'install' else 'failed'
-            assert state.get('phase') == expected, state
+            expected = 'installed' if install else 'failed'
             version = plistlib.loads((self.target / 'Contents/Info.plist').read_bytes())['CFBundleVersion']
-            assert version == ('0.1.20' if name == 'install' else '0.1.19'), version
+            assert state.get('phase') == expected, (state, version)
+            assert version == ('0.1.20' if install else '0.1.19'), version
+            if install:
+                phases = [json.loads(line)['phase'] for line in (job / 'progress.jsonl').read_text().splitlines()]
+                assert phases.index('ready') < phases.index('installing') < phases.index('installed'), phases
+                assert helper.wait(timeout=10) == 0
+            if name == 'cancel-ready':
+                assert (job / 'cancel').exists() and gui.poll() is None, 'cancel did not retain the GUI'
+                assert helper.wait(timeout=10) == 0
+                gui.terminate()
+                gui.wait(timeout=10)
+                # An abandoned installer will replace the app on the next quit.
+                time.sleep(3)
+                assert plistlib.loads((self.target / 'Contents/Info.plist').read_bytes())['CFBundleVersion'] == version
             self.passed(name, f'Sparkle {expected}; target version {version}')
         finally:
             for child in (helper, gui):
@@ -299,7 +318,7 @@ def main():
     fixture = Fixture(args.binary.resolve(), args.identity)
     print(f'Private evidence directory: {fixture.root}', flush=True)
     try:
-        for case in ('install', 'bad-signature', 'network', 'cancel'):
+        for case in ('install-before-exit', 'install', 'bad-signature', 'network', 'cancel', 'cancel-ready'):
             fixture.installer(case)
         for case in ('adopt', 'install-failure', 'new-app-failure'):
             fixture.adoption(case)

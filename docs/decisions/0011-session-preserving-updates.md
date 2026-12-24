@@ -37,6 +37,11 @@ copy, so replacing the original bundle does not remove its executable.
    signature, validates the complete window/PTY mapping and acknowledges
    preparation before the GUI commits ownership and exits without destructors.
 5. The broker retains every PTY master while Sparkle finishes installation.
+   The helper keeps observing Sparkle when the old GUI signals `install` and
+   exits. Sparkle 2.10 installs automatically on host exit. A second Install
+   reply at this point would request a relaunch, trigger the helper's veto
+   and disconnect the observer even if the installer replaces the bundle.
+   The broker waits for Sparkle's completion callback before starting a GUI.
    On success it checks the replacement against the old app's Apple code
    requirement and launches it with `--adopt` and inherited descriptors.
 6. The successor prepares every window and terminal without consuming output,
