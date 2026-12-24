@@ -845,12 +845,48 @@ class V1120ExceptionTests(unittest.TestCase):
             different = copy.deepcopy(after)
             different['signed_artifact']['sha256'] = '9' * 64
             verify(different)
-        with self.assertRaisesRegex(ValueError, 'This release has no recorded owner exception'):
+        with self.assertRaisesRegex(ValueError, 'Unsupported owner exception record'):
             verify(before, 'v1.12.1')
 
     def test_notes_disclose_the_version_specific_scope(self):
         self.assertIn('v1.12.0-publication-approval.md', release.exception_notes('v1.12.0'))
-        self.assertEqual(release.exception_notes('v1.12.1'), '')
+        self.assertEqual(release.exception_notes('v1.12.2'), '')
+
+
+class V1121ExceptionTests(unittest.TestCase):
+    def test_migration_requires_signed_handoff_and_legacy_block(self):
+        tag = 'v1.12.1'
+        approval = json.loads(v152_exception_record())
+        approval.update(tag=tag, owner_instruction='권장안대로 구버전은 1회 수동 업그레이드로 진행하고 v1.12.1도 이번에 한해 변경 범위 검수 승인한다. 병합하고 검증해서 릴리즈까지 진행해.')
+        record = json.dumps(approval, sort_keys=True, ensure_ascii=False)
+
+        def verify(data, candidate_tag=tag):
+            return release.validate_evidence(
+                data, candidate_tag, SHA, TREE, CONFIG, data['stage'], now=NOW,
+                exception_record=record, built_at=timestamp(1), artifact_sha256='a' * 64)
+
+        before = v152_exception_evidence(record)
+        before['candidate']['tag'] = tag
+        self.assertEqual(verify(before)['native_result'], 'blocked')
+        after = v152_exception_evidence(record, 'before-deploy')
+        after['candidate']['tag'] = tag
+        checks = release.ARTIFACT_CHECKS | {
+            'project-search-korean-enter', 'last-reply-html', 'legacy-update-blocked'}
+        after['signed_artifact']['checks'] = sorted(checks)
+        self.assertEqual(verify(after)['native_result'], 'blocked')
+        for missing in checks:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                incomplete = copy.deepcopy(after)
+                incomplete['signed_artifact']['checks'].remove(missing)
+                verify(incomplete)
+        with self.assertRaises(ValueError):
+            verify(before, 'v1.12.2')
+        with self.assertRaises(ValueError):
+            after['signed_artifact']['sha256'] = '9' * 64
+            verify(after)
+        notes = release.exception_notes(tag)
+        for term in ('brew upgrade --cask --greedy chda', '⌘P', '⌘⇧B', 'v1.12.1-publication-approval.md'):
+            self.assertIn(term, notes)
 
 
 def postbuild_exception_record(original):
@@ -936,6 +972,27 @@ class PostbuildExceptionTests(unittest.TestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_new_releases_require_the_exact_fixed_updater_floor(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for tag in ('v1.12.1', 'v1.13.0'):
+                archive = root / release.archive_name(tag)
+                archive.write_bytes(b'fixture')
+                minimum = '<sparkle:minimumUpdateVersion>1.12.1</sparkle:minimumUpdateVersion>'
+                xml = (f'<rss xmlns:sparkle="{release.SPARKLE}"><channel><item>'
+                       f'<sparkle:version>{tag[1:]}</sparkle:version>{minimum}'
+                       f'<enclosure url="https://github.com/magicsih/chda/releases/download/{tag}/'
+                       f'{archive.name}" length="7" sparkle:edSignature="{"A" * 86}=="/>'
+                       '</item></channel></rss>')
+                feed = root / 'appcast.xml'
+                feed.write_text(xml)
+                release.appcast(root, tag)
+                for bad in ('', minimum * 2, minimum.replace('1.12.1', '1.11.0'),
+                            minimum.replace('1.12.1', '1.12.2')):
+                    with self.subTest(tag=tag, minimum=bad), self.assertRaisesRegex(ValueError, 'handoff'):
+                        feed.write_text(xml.replace(minimum, bad))
+                        release.appcast(root, tag)
+
     def test_manifest_binds_archive_appcast_source_and_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

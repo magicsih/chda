@@ -278,8 +278,9 @@ The script uses that existing signing identity, generates and deletes an
 isolated test Ed25519 seed, and retains private logs/results under its printed
 temporary directory. It never updates `/Applications/chda.app`, changes
 production signing configuration or publishes a release. Its loopback feed
-exists only inside the test bundles. The nine cases cover official Sparkle
-installation with both immediate GUI exit and exit one second after the install
+exists only inside the test bundles. The ten cases cover the feed rejecting a 1.11.0 host before download,
+official Sparkle
+installation from 1.12.1 to a test 1.12.2 with both immediate GUI exit and exit one second after the install
 marker, invalid signature, network error, cancellation before download and at
 the ready prompt, distinct broker
 and GUI processes with three surviving shell PIDs/two windows/a split and
