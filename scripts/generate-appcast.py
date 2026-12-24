@@ -12,14 +12,23 @@ import sys
 import xml.etree.ElementTree as ET
 
 SPARKLE = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
+MINIMUM_UPDATER = '1.12.1'
+
+
+def needs_fixed_updater(version):
+    return tuple(map(int, version.split('.'))) >= tuple(map(int, MINIMUM_UPDATER.split('.')))
 
 
 def validate(path, version, archive):
     root = ET.parse(path).getroot()
     items = root.findall('./channel/item')
     matching = [i for i in items if i.findtext(f'{{{SPARKLE}}}version') == version]
-    if len(matching) != 1:
+    if len(items) != 1 or len(matching) != 1:
         raise ValueError('Appcast must contain exactly one matching version')
+    if needs_fixed_updater(version):
+        minimum = matching[0].findall(f'{{{SPARKLE}}}minimumUpdateVersion')
+        if [element.text for element in minimum] != [MINIMUM_UPDATER]:
+            raise ValueError('Appcast must require the session handoff fix in chda 1.12.1')
     enclosure = matching[0].find('enclosure')
     expected = f'https://github.com/magicsih/chda/releases/download/v{version}/{archive.name}'
     if enclosure is None or enclosure.get('url') != expected:
@@ -42,7 +51,9 @@ def main():
     if not key.is_file():
         raise SystemExit('Sparkle signing key file is missing')
     tool = Path(__file__).resolve().parent.parent / 'target/sparkle-2.10.0/bin'
+    floor = ['--minimum-update-version', MINIMUM_UPDATER] if needs_fixed_updater(version) else []
     subprocess.run([str(tool / 'generate_appcast'), '--ed-key-file', str(key),
+                    *floor,
                     '--download-url-prefix', f'https://github.com/magicsih/chda/releases/download/v{version}/',
                     '--maximum-deltas', '0', '--versions', version, str(directory)], check=True)
     signature = validate(directory / 'appcast.xml', version, archive)

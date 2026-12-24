@@ -14,6 +14,28 @@ spec.loader.exec_module(appcast)
 
 
 class AppcastTests(unittest.TestCase):
+    def test_only_the_fixed_updater_and_later_may_receive_new_releases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            feed = root / 'appcast.xml'
+            signature = base64.b64encode(bytes(64)).decode()
+            for version in ('1.12.1', '1.13.0', '2.0.0'):
+                archive = root / f'chda-{version}-macos-universal.zip'
+                archive.write_bytes(b'fixture')
+                minimum = '<sparkle:minimumUpdateVersion>1.12.1</sparkle:minimumUpdateVersion>'
+                xml = (f'<rss xmlns:sparkle="{appcast.SPARKLE}"><channel><item>'
+                       f'<sparkle:version>{version}</sparkle:version>{minimum}'
+                       f'<enclosure url="https://github.com/magicsih/chda/releases/download/v{version}/'
+                       f'{archive.name}" length="7" sparkle:edSignature="{signature}"/>'
+                       '</item></channel></rss>')
+                feed.write_text(xml)
+                self.assertEqual(appcast.validate(feed, version, archive), signature)
+                for bad in ('', minimum * 2, minimum.replace('1.12.1', '1.12.0'),
+                            minimum.replace('1.12.1', '1.12.2')):
+                    with self.subTest(version=version, minimum=bad), self.assertRaises(ValueError):
+                        feed.write_text(xml.replace(minimum, bad))
+                        appcast.validate(feed, version, archive)
+
     def test_release_identity_size_and_signature_are_required(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)

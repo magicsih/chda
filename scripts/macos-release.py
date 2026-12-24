@@ -46,6 +46,7 @@ V191_ARTIFACT_CHECKS = ARTIFACT_CHECKS | frozenset((
 V1100_ARTIFACT_CHECKS = ARTIFACT_CHECKS | {'needs-attention'}
 V1110_ARTIFACT_CHECKS = ARTIFACT_CHECKS | {'multi-repo-project'}
 V1120_ARTIFACT_CHECKS = ARTIFACT_CHECKS | {'project-search-korean-enter', 'last-reply-html'}
+V1121_ARTIFACT_CHECKS = V1120_ARTIFACT_CHECKS | {'legacy-update-blocked'}
 EXCEPTION_CHECKS = ARTIFACT_CHECKS | frozenset((
     'three-native-review-rounds', 'before-build-native-e2e', 'before-deploy-native-e2e'))
 EXCEPTION_PATH = 'docs/releases/v0.1.21-native-input-exception.json'
@@ -65,8 +66,10 @@ EXCEPTION_PATHS = {
     'v1.10.0': 'docs/releases/v1.10.0-publication-approval.json',
     'v1.11.0': 'docs/releases/v1.11.0-publication-approval.json',
     'v1.12.0': 'docs/releases/v1.12.0-publication-approval.json',
+    'v1.12.1': 'docs/releases/v1.12.1-publication-approval.json',
 }
 OWNER_INSTRUCTIONS = {
+    'v1.12.1': '권장안대로 구버전은 1회 수동 업그레이드로 진행하고 v1.12.1도 이번에 한해 변경 범위 검수 승인한다. 병합하고 검증해서 릴리즈까지 진행해.',
     'v0.1.21': '이제 좀 공개해라 좀',
     'v1.5.2': '이번 1.5.2에 한해 생략 승인',
     'v1.6.1': '이번 v1.6.1에 한해 생략 승인',
@@ -201,7 +204,7 @@ def validate_exception(data, record_text, tag, sha, tree, config, stage, now,
     require(tag in EXCEPTION_PATHS and record_text is not None,
             'This release has no recorded owner exception')
     reduced = tag == 'v0.1.22'
-    requires_artifact = reduced or tag in ('v1.5.2', 'v1.9.1', 'v1.10.0', 'v1.11.0', 'v1.12.0')
+    requires_artifact = reduced or tag in ('v1.5.2', 'v1.9.1', 'v1.10.0', 'v1.11.0', 'v1.12.0', 'v1.12.1')
     record = read_json_text(record_text)
     record_names = ('schema', 'tag', 'sha', 'tree', 'config_sha256', 'owner',
                     'owner_instruction', 'accepted_interpretation', 'accepted_at',
@@ -280,6 +283,7 @@ def validate_exception(data, record_text, tag, sha, tree, config, stage, now,
                     'v1.10.0': V1100_ARTIFACT_CHECKS,
                     'v1.11.0': V1110_ARTIFACT_CHECKS,
                     'v1.12.0': V1120_ARTIFACT_CHECKS,
+                    'v1.12.1': V1121_ARTIFACT_CHECKS,
                 }.get(tag, ARTIFACT_CHECKS)
                 unique_items(artifact['checks'], checks)
     return data
@@ -381,6 +385,11 @@ def appcast(root, tag):
     items = ET.parse(path).getroot().findall('./channel/item')
     require(len(items) == 1 and items[0].findtext('{%s}version' % SPARKLE) == tag[1:],
             'Appcast must contain only the exact release version')
+    # This verifier runs independently of the generator in the tagged checkout.
+    if tuple(map(int, tag[1:].split('.'))) >= (1, 12, 1):
+        minimum = items[0].findall('{%s}minimumUpdateVersion' % SPARKLE)
+        require([element.text for element in minimum] == ['1.12.1'],
+                'Appcast must require the session handoff fix in chda 1.12.1')
     enclosure = items[0].find('enclosure')
     archive = root / archive_name(tag)
     require(enclosure is not None
@@ -615,6 +624,20 @@ def native_archive(root, tag):
 
 def exception_notes(tag):
     """Per-version validation notices for explicitly approved releases."""
+    if tag == 'v1.12.1':
+        return ('**macOS에서 v1.12.1보다 이전 버전을 사용 중이라면 한 번만 수동으로 업데이트하세요.** '
+                '작업을 저장하고 실행 중인 셸과 에이전트를 정리한 뒤 chda를 종료하세요. '
+                '다른 터미널에서 `brew upgrade --cask --greedy chda`를 실행하거나 아래의 서명된 ZIP을 '
+                '풀어 기존 앱을 교체하세요. 이전 버전에서 최신 버전이라고 표시돼도 이 과정이 필요합니다. '
+                'v1.12.1부터는 다음 업데이트에서 앱 내 Update 버튼으로 셸을 이어갈 수 있습니다.\n\n'
+                '**⌘P**로 Projects에서 이름, 경로, 브랜치나 메모를 검색하고 Enter로 작업을 엽니다. '
+                '**⌘⇧B**로 Claude Code 또는 Codex의 마지막 완료 답변에 포함된 로컬 HTML을 '
+                '기본 브라우저에서 엽니다. 파일이 여러 개면 목록에서 선택합니다. '
+                'URL과 Mermaid 다이어그램 뒤에 이어지는 문구도 올바르게 구분합니다.\n\n'
+                '설치 완료 알림과 설치 직전 취소 처리를 수정했습니다. 서명 앱의 변경 범위만 검수해 '
+                '전체 독립 검수 3회와 전체 E2E 2회는 실행하지 않았습니다. '
+                '[검수 범위](https://github.com/%s/blob/main/docs/releases/'
+                'v1.12.1-publication-approval.md).\n\n' % REPO)
     if tag == 'v1.12.0':
         return ('**⌘P**로 Projects에서 이름, 경로, 브랜치나 메모를 검색하세요. '
                 '화살표로 고르고 Enter를 누르면 해당 작업이 열립니다.\n\n'

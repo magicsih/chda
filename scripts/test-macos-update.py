@@ -84,20 +84,20 @@ class Fixture:
         (self.original / 'Contents/MacOS').mkdir(parents=True)
         shutil.copy2(binary, self.original / 'Contents/MacOS/chda')
         (self.original / 'Contents/Info.plist').write_bytes(
-            (REPO / 'resources/Info.plist').read_bytes().replace(b'__VERSION__', b'0.1.19'))
+            (REPO / 'resources/Info.plist').read_bytes().replace(b'__VERSION__', b'1.12.1'))
         write_plist(self.original, CFBundleIdentifier=f'com.magicsih.chda.qa.{self.root.name}')
         self.run(REPO / 'scripts/package-macos-updater.sh', self.original, env=self.env)
         write_plist(self.original, SUFeedURL=self.url + 'appcast.xml')
         self.sign(self.original)
         new = self.feed / 'chda.app'
         self.run('ditto', self.original, new)
-        write_plist(new, CFBundleVersion='0.1.20', CFBundleShortVersionString='0.1.20')
+        write_plist(new, CFBundleVersion='1.12.2', CFBundleShortVersionString='1.12.2')
         self.sign(new)
         self.run('ditto', '-c', '-k', '--keepParent', new,
-                 self.feed / 'chda-0.1.20-macos-universal.zip')
-        self.run('python3', REPO / 'scripts/generate-appcast.py', '0.1.20', self.feed, env=self.env)
+                 self.feed / 'chda-1.12.2-macos-universal.zip')
+        self.run('python3', REPO / 'scripts/generate-appcast.py', '1.12.2', self.feed, env=self.env)
         self.appcast = (self.feed / 'appcast.xml').read_text().replace(
-            'https://github.com/magicsih/chda/releases/download/v0.1.20/', self.url)
+            'https://github.com/magicsih/chda/releases/download/v1.12.2/', self.url)
         self.reset()
 
     def run(self, *args, **kwargs):
@@ -149,6 +149,9 @@ class Fixture:
         self.reset()
         job = self.job(name)
         env = self.environment(job)
+        if name == 'legacy':
+            write_plist(self.target, CFBundleVersion='1.11.0', CFBundleShortVersionString='1.11.0')
+            self.sign(self.target)
         feed = ET.fromstring(self.appcast)
         enclosure = feed.find('./channel/item/enclosure')
         if name == 'bad-signature':
@@ -166,7 +169,7 @@ class Fixture:
             time.sleep(1)
             assert gui.poll() is None, 'initial GUI exited before the installer test'
         helper = subprocess.Popen([str(self.backup / 'Contents/Helpers/chda-updater'),
-                                   str(self.target), str(job), '0.1.20', str(gui.pid if gui else os.getpid())],
+                                   str(self.target), str(job), '1.12.2', str(gui.pid if gui else os.getpid())],
                                   env=env, stdout=self.logs, stderr=self.logs)
         try:
             deadline = time.monotonic() + 90
@@ -188,7 +191,11 @@ class Fixture:
             expected = 'installed' if install else 'failed'
             version = plistlib.loads((self.target / 'Contents/Info.plist').read_bytes())['CFBundleVersion']
             assert state.get('phase') == expected, (state, version)
-            assert version == ('0.1.20' if install else '0.1.19'), version
+            previous = '1.11.0' if name == 'legacy' else '1.12.1'
+            assert version == ('1.12.2' if install else previous), version
+            if name == 'legacy':
+                phases = [json.loads(line)['phase'] for line in (job / 'progress.jsonl').read_text().splitlines()]
+                assert phases == ['checking', 'failed'], phases
             if install:
                 phases = [json.loads(line)['phase'] for line in (job / 'progress.jsonl').read_text().splitlines()]
                 assert phases.index('ready') < phases.index('installing') < phases.index('installed'), phases
@@ -318,7 +325,7 @@ def main():
     fixture = Fixture(args.binary.resolve(), args.identity)
     print(f'Private evidence directory: {fixture.root}', flush=True)
     try:
-        for case in ('install-before-exit', 'install', 'bad-signature', 'network', 'cancel', 'cancel-ready'):
+        for case in ('legacy', 'install-before-exit', 'install', 'bad-signature', 'network', 'cancel', 'cancel-ready'):
             fixture.installer(case)
         for case in ('adopt', 'install-failure', 'new-app-failure'):
             fixture.adoption(case)
