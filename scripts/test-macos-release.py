@@ -816,6 +816,43 @@ class V1110ExceptionTests(unittest.TestCase):
         self.assertEqual(release.exception_notes('v1.11.1'), '')
 
 
+class V1120ExceptionTests(unittest.TestCase):
+    def test_project_search_and_reply_html_must_pass_on_the_signed_zip(self):
+        tag = 'v1.12.0'
+        approval = json.loads(v152_exception_record())
+        approval.update(tag=tag, owner_instruction='이번 버전만 변경 범위 검수 — 전체 검수 3회와 전체 E2E 2회는 미실행으로 기록하고, 서명 ZIP에서 한글 Enter 재검수 1회, HTML 열기, 실제 업데이트와 셸 보존 확인 후 공개 (약 1~2시간)')
+        record = json.dumps(approval, sort_keys=True, ensure_ascii=False)
+
+        def verify(data, candidate_tag=tag):
+            return release.validate_evidence(
+                data, candidate_tag, SHA, TREE, CONFIG, data['stage'], now=NOW,
+                exception_record=record, built_at=timestamp(1), artifact_sha256='a' * 64)
+
+        before = v152_exception_evidence(record)
+        before['candidate']['tag'] = tag
+        self.assertEqual(verify(before)['native_result'], 'blocked')
+        after = v152_exception_evidence(record, 'before-deploy')
+        after['candidate']['tag'] = tag
+        checks = release.ARTIFACT_CHECKS | {'project-search-korean-enter', 'last-reply-html'}
+        after['signed_artifact']['checks'] = sorted(checks)
+        self.assertEqual(verify(after)['native_result'], 'blocked')
+        for missing in checks:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                incomplete = copy.deepcopy(after)
+                incomplete['signed_artifact']['checks'].remove(missing)
+                verify(incomplete)
+        with self.assertRaises(ValueError):
+            different = copy.deepcopy(after)
+            different['signed_artifact']['sha256'] = '9' * 64
+            verify(different)
+        with self.assertRaisesRegex(ValueError, 'This release has no recorded owner exception'):
+            verify(before, 'v1.12.1')
+
+    def test_notes_disclose_the_version_specific_scope(self):
+        self.assertIn('v1.12.0-publication-approval.md', release.exception_notes('v1.12.0'))
+        self.assertEqual(release.exception_notes('v1.12.1'), '')
+
+
 def postbuild_exception_record(original):
     return json.dumps({
         'schema': 1, 'tag': 'v0.1.22', 'sha': SHA, 'tree': TREE,
