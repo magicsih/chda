@@ -278,12 +278,16 @@ The script uses that existing signing identity, generates and deletes an
 isolated test Ed25519 seed, and retains private logs/results under its printed
 temporary directory. It never updates `/Applications/chda.app`, changes
 production signing configuration or publishes a release. Its loopback feed
-exists only inside the test bundles. The seven cases cover official Sparkle
-installation, invalid signature, network error, cancellation, distinct broker
+exists only inside the test bundles. The nine cases cover official Sparkle
+installation with both immediate GUI exit and exit one second after the install
+marker, invalid signature, network error, cancellation before download and at
+the ready prompt, distinct broker
 and GUI processes with three surviving shell PIDs/two windows/a split and
 the original active window,
 installation failure recovery and a signed replacement executable that exits
-before preparation. Native success means the post-commit GUI also answers IPC.
+before preparation. Both installations must report ready, installing and
+installed in order and replace the target bundle. Native success means the
+post-commit GUI also answers IPC.
 
 This is separate from notarization and production release acceptance. Before
 shipping, verify an administrator-owned app with the actual system approval
